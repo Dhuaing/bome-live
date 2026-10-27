@@ -1,0 +1,6 @@
+{
+  "envId": "bome-app-d6gb6gk0j89b15e5e",
+  "cloudrun": {
+    "name": "sign-server"
+  }
+}

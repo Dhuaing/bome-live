@@ -1,0 +1,106 @@
+@use '@/styles/variables.scss' as *;
+
+.page {
+  min-height: 100vh;
+  background: $color-bg-page;
+  padding-bottom: $spacing-xl;
+}
+
+.notifyBar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  background: $color-bg-card;
+  margin: $spacing-lg;
+  padding: $spacing-lg;
+  border-radius: $radius-lg;
+  box-shadow: $shadow-card;
+}
+
+.notifyInfo {
+  display: flex;
+  align-items: center;
+}
+
+.notifyIcon {
+  font-size: 40rpx;
+  margin-right: $spacing-sm;
+}
+
+.notifyText {
+  font-size: $font-size-md;
+  color: $color-text-primary;
+  font-weight: $font-weight-medium;
+}
+
+.notifySub {
+  font-size: $font-size-xs;
+  color: $color-text-tertiary;
+  margin-top: 4rpx;
+}
+
+.addBar {
+  display: flex;
+  align-items: center;
+  background: $color-bg-card;
+  margin: 0 $spacing-lg $spacing-md;
+  padding: $spacing-sm;
+  padding-left: $spacing-lg;
+  border-radius: $radius-lg;
+  box-shadow: $shadow-card;
+}
+
+.addInput {
+  flex: 1;
+  height: $button-height-md;
+  font-size: $font-size-md;
+  color: $color-text-primary;
+}
+
+.addBtn {
+  flex-shrink: 0;
+  height: $button-height-md;
+  padding: 0 $spacing-lg;
+  margin-left: $spacing-sm;
+  border-radius: $radius-button;
+  background: $color-primary;
+  color: $color-text-white;
+  font-size: $font-size-md;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.addBtnDisabled {
+  opacity: 0.6;
+}
+
+.sectionTitle {
+  padding: $spacing-md $spacing-lg;
+  font-size: $font-size-md;
+  color: $color-text-secondary;
+  font-weight: $font-weight-medium;
+}
+
+.list {
+  padding: 0 $spacing-lg;
+}
+
+.liveTag {
+  display: inline-flex;
+  align-items: center;
+  background: rgba(254, 44, 85, 0.1);
+  color: $color-primary;
+  font-size: $font-size-xs;
+  padding: 4rpx 14rpx;
+  border-radius: $radius-round;
+  margin-left: $spacing-sm;
+}
+
+.liveTagDot {
+  width: 10rpx;
+  height: 10rpx;
+  border-radius: 50%;
+  background: $color-primary;
+  margin-right: 8rpx;
+}

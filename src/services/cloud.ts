@@ -1,0 +1,44 @@
+import Taro from '@tarojs/taro'
+
+const isWeapp = process.env.TARO_ENV === 'weapp'
+
+// H5 走同源 /api 网关（本地由静态服务器代理到云函数 HTTP 网关；
+// 生产环境在静态托管同域配置 /api 路由），微信小程序走 Taro.cloud
+const GATEWAY_BASE = '/api'
+
+/**
+ * 调用云函数。
+ * 失败一律抛错，不再回退本地假数据——宁可让调用方显示错误，
+ * 也不能把伪造的状态/成功当真实结果展示给用户。
+ */
+export async function callFunction<T = any>(name: string, data?: Record<string, any>): Promise<T> {
+  // 微信小程序走 Taro.cloud
+  if (isWeapp) {
+    const res = await Taro.cloud.callFunction({ name, data })
+    const result = res.result as { code: number; message: string; data: T }
+    if (result.code !== 0) {
+      console.error(`[Cloud] ${name} failed:`, result.message)
+      throw new Error(result.message || '请求失败')
+    }
+    return result.data
+  }
+
+  // H5 走 HTTP 网关
+  const resp = await fetch(`${GATEWAY_BASE}/${name}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(data || {})
+  })
+  const result = (await resp.json()) as { code: number; message: string; data: T }
+  if (result.code !== 0) {
+    throw new Error(result.message || '请求失败')
+  }
+  return result.data
+}
+
+export function getDatabase() {
+  if (!isWeapp) {
+    return null
+  }
+  return Taro.cloud.database()
+}
