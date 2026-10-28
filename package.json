@@ -22,6 +22,7 @@
     "typecheck": "tsc --noEmit",
     "lint": "eslint src --ext .ts,.tsx",
     "test": "node --test scripts/douyin.test.js",
+    "test:security": "node scripts/security-probe.mjs",
     "measure": "node scripts/measure-complexity.mjs",
     "build:rn": "taro build --type rn",
     "build:qq": "taro build --type qq",

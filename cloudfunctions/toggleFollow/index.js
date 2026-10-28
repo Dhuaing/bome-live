@@ -17,6 +17,7 @@ const VALID_UNIQUE_ID = /^[\w.-]+$/
 
 /** 兼容 HTTP 网关调用（参数在 event.body / queryStringParameters） */
 const { parseParams } = require('./_shared/parseParams')
+const { sanitizeFollowFields } = require('./_shared/sanitize')
 
 exports.main = async (event) => {
   try {
@@ -46,23 +47,23 @@ exports.main = async (event) => {
 
     if (action === 'follow') {
       const now = Date.now()
+      // 清洗展示字段：限长 + 只接受 http(s) 协议
+      const fields = sanitizeFollowFields(params)
+      const name = fields.name || (found && found.name) || uniqueId
+      const avatar = fields.avatar || (found && found.avatar) || ''
+      const roomUrl =
+        fields.roomUrl || (found && found.roomUrl) || `https://live.douyin.com/${uniqueId}`
+
       if (found) {
         // 已存在则更新快照信息（昵称/头像可能变了）
-        await coll.doc(found._id).update({
-          data: {
-            name: params.name || found.name || uniqueId,
-            avatar: params.avatar || found.avatar || '',
-            roomUrl: params.roomUrl || found.roomUrl || `https://live.douyin.com/${uniqueId}`,
-            updatedAt: now
-          }
-        })
+        await coll.doc(found._id).update({ data: { name, avatar, roomUrl, updatedAt: now } })
       } else {
         await coll.add({
           data: {
             uniqueId,
-            name: params.name || uniqueId,
-            avatar: params.avatar || '',
-            roomUrl: params.roomUrl || `https://live.douyin.com/${uniqueId}`,
+            name,
+            avatar,
+            roomUrl,
             platform: 'douyin',
             category: '',
             description: '',

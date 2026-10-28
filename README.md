@@ -117,11 +117,37 @@ TCB_ENV_ID=your-env-id npm run build:h5
 - **数据源单一**：完全依赖抓取抖音 SSR 页面。抖音改版会导致查询失效，
   届时需调整 `cloudfunctions/getStreamerStatus/index.js` 里的 `extractEscapedObject` 解析逻辑。
 - **提醒依赖本机**：`watch-live.js` 必须常驻运行，电脑关机期间不会巡检。
-- **H5 无鉴权**：`serve-h5.js` 仅监听本机，未做鉴权，不要直接暴露到公网。
+- **H5 无鉴权**：`serve-h5.js` 默认只监听 `127.0.0.1`，未做身份认证，不要直接暴露到公网。
+
+## 安全说明
+
+H5 本地服务（`scripts/serve-h5.js`）已按 STRIDE 建模做了加固：
+
+| 措施 | 说明 |
+|---|---|
+| 仅监听回环 | 默认 `127.0.0.1`，局域网不可达。需要手机同网调试时用 `HOST=0.0.0.0` 显式放开 |
+| CSRF 防护 | 写接口校验 `Origin`（必须是本机来源）+ 要求 `Content-Type: application/json` |
+| 请求体上限 | 64KB，超限返回 413，防止内存耗尽 |
+| 安全响应头 | `X-Content-Type-Options`、`X-Frame-Options`、`Referrer-Policy`、CSP |
+| 错误脱敏 | 对外只返回通用消息，绝对路径/堆栈只进服务端日志 |
+| 字段清洗 | `name` 限 64 字符，`avatar`/`roomUrl` 只接受 http(s) 协议 |
+
+安全回归探针：
+
+```bash
+npm run serve:h5          # 另开终端
+npm run test:security     # 9 项检查，全绿才算通过
+```
+
+> 云函数网关的访问鉴权（CloudBase 控制台配置）仍为关闭状态。
+> 该网关只代理一个只读查询（`getStreamerStatus`），在「本机自用」前提下可接受；
+> **若要部署到公网或上线小程序，必须先重新评估整套鉴权方案。**
 
 ## 质量门
 
 ```bash
 npx tsc --noEmit    # 应为 0 错误
+npm test            # 14 个纯函数单测
+npm run test:security  # STRIDE 安全回归（需服务已启动）
 npx eslint src      # 建议接入 CI
 ```
