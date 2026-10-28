@@ -10,7 +10,7 @@
     "framework": "React"
   },
   "scripts": {
-    "build:weapp": "taro build --type weapp",
+    "build:weapp": "npm run sync:cloud && taro build --type weapp",
     "build:swan": "taro build --type swan",
     "build:alipay": "taro build --type alipay",
     "build:tt": "taro build --type tt",
@@ -18,8 +18,11 @@
     "serve:h5": "node scripts/serve-h5.js",
     "watch:live": "node scripts/watch-live.js",
     "icons": "node scripts/svg2png-tabbar.js",
+    "sync:cloud": "node scripts/sync-cloud-shared.js",
     "typecheck": "tsc --noEmit",
     "lint": "eslint src --ext .ts,.tsx",
+    "test": "node --test scripts/douyin.test.js",
+    "measure": "node scripts/measure-complexity.mjs",
     "build:rn": "taro build --type rn",
     "build:qq": "taro build --type qq",
     "build:jd": "taro build --type jd",

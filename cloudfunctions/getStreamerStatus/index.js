@@ -13,61 +13,96 @@ const STREAMER_MAP = {
 
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36'
 
+const REDIRECT_CODES = [301, 302, 303, 307, 308]
+
+/** 默认请求头 */
+function buildHeaders(extra) {
+  return {
+    'User-Agent': UA,
+    'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+    'Accept-Language': 'zh-CN,zh;q=0.9',
+    'Accept-Encoding': 'gzip, deflate, br',
+    'Referer': 'https://live.douyin.com/',
+    'Sec-Fetch-Dest': 'document',
+    'Sec-Fetch-Mode': 'navigate',
+    'Sec-Fetch-Site': 'same-origin',
+    'Upgrade-Insecure-Requests': '1',
+    ...extra
+  }
+}
+
+/** 按 content-encoding 解压响应流 */
+function decompress(res) {
+  const encoding = res.headers['content-encoding']
+  if (encoding === 'gzip') return res.pipe(zlib.createGunzip())
+  if (encoding === 'br') return res.pipe(zlib.createBrotliDecompress())
+  if (encoding === 'deflate') return res.pipe(zlib.createInflate())
+  return res
+}
+
+/** 把响应流读完，resolve 出 { statusCode, body, headers, setCookies } */
+function readResponse(res) {
+  return new Promise((resolve, reject) => {
+    const stream = decompress(res)
+    let data = ''
+    stream.on('data', (chunk) => {
+      data += chunk
+    })
+    stream.on('end', () =>
+      resolve({
+        statusCode: res.statusCode,
+        body: data,
+        headers: res.headers,
+        setCookies: res.headers['set-cookie'] || []
+      })
+    )
+    stream.on('error', reject)
+  })
+}
+
+/** 重定向时合并 cookie 并递归请求 */
+function followRedirect(url, options, res, headers) {
+  const location = res.headers.location
+  const redirectUrl = location.startsWith('http') ? location : new URL(url).origin + location
+  const newCookies = (res.headers['set-cookie'] || []).map((c) => c.split(';')[0]).join('; ')
+  const existing = headers['Cookie'] || ''
+  const cookie = existing ? `${existing}; ${newCookies}` : newCookies
+  return httpRequest(redirectUrl, { ...options, headers: { ...headers, Cookie: cookie } })
+}
+
+/** 是否应当跟随重定向 */
+function shouldFollow(res, options) {
+  return REDIRECT_CODES.includes(res.statusCode) && res.headers.location && options.followRedirects !== 0
+}
+
 /**
  * HTTPS 请求（自动解压 gzip/deflate/br、跟随重定向并合并 cookie）
  */
 function httpRequest(url, options = {}) {
   return new Promise((resolve, reject) => {
     const urlObj = new URL(url)
-    const headers = {
-      'User-Agent': UA,
-      'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
-      'Accept-Language': 'zh-CN,zh;q=0.9',
-      'Accept-Encoding': 'gzip, deflate, br',
-      'Referer': 'https://live.douyin.com/',
-      'Sec-Fetch-Dest': 'document',
-      'Sec-Fetch-Mode': 'navigate',
-      'Sec-Fetch-Site': 'same-origin',
-      'Upgrade-Insecure-Requests': '1',
-      ...options.headers
-    }
+    const headers = buildHeaders(options.headers)
 
-    const req = https.request({
-      hostname: urlObj.hostname,
-      path: urlObj.pathname + urlObj.search,
-      method: options.method || 'GET',
-      headers
-    }, (res) => {
-      // 跟随重定向
-      if ([301, 302, 303, 307, 308].includes(res.statusCode) && res.headers.location && options.followRedirects !== 0) {
-        const redirectUrl = res.headers.location.startsWith('http')
-          ? res.headers.location
-          : urlObj.origin + res.headers.location
-        const setCookies = res.headers['set-cookie'] || []
-        const newCookies = setCookies.map(c => c.split(';')[0]).join('; ')
-        const existing = headers['Cookie'] || ''
-        const cookie = existing ? `${existing}; ${newCookies}` : newCookies
-        return resolve(httpRequest(redirectUrl, { ...options, headers: { ...headers, Cookie: cookie } }))
+    const req = https.request(
+      {
+        hostname: urlObj.hostname,
+        path: urlObj.pathname + urlObj.search,
+        method: options.method || 'GET',
+        headers
+      },
+      (res) => {
+        if (shouldFollow(res, options)) {
+          return resolve(followRedirect(url, options, res, headers))
+        }
+        readResponse(res).then(resolve, reject)
       }
+    )
 
-      let stream = res
-      const encoding = res.headers['content-encoding']
-      if (encoding === 'gzip') stream = res.pipe(zlib.createGunzip())
-      else if (encoding === 'br') stream = res.pipe(zlib.createBrotliDecompress())
-      else if (encoding === 'deflate') stream = res.pipe(zlib.createInflate())
-
-      let data = ''
-      stream.on('data', chunk => { data += chunk })
-      stream.on('end', () => resolve({
-        statusCode: res.statusCode,
-        body: data,
-        headers: res.headers,
-        setCookies: res.headers['set-cookie'] || []
-      }))
-      stream.on('error', reject)
-    })
     req.on('error', reject)
-    req.setTimeout(options.timeout || 12000, () => { req.destroy(); reject(new Error('请求超时')) })
+    req.setTimeout(options.timeout || 12000, () => {
+      req.destroy()
+      reject(new Error('请求超时'))
+    })
     req.end()
   })
 }
@@ -181,20 +216,7 @@ async function queryByUniqueId(uniqueId) {
 }
 
 // 兼容多种调用入口：微信云函数直接传参、HTTP 网关（event.body / queryStringParameters）
-function parseParams(event) {
-  if (!event || typeof event !== 'object') return {}
-  if (event.streamerId || event.uniqueId) return event
-  const merged = Object.assign({}, event.queryStringParameters, event.pathParameters)
-  if (event.body) {
-    try {
-      const body = typeof event.body === 'string' ? JSON.parse(event.body) : event.body
-      Object.assign(merged, body)
-    } catch (e) {
-      // body 非 JSON，忽略
-    }
-  }
-  return merged
-}
+const { parseParams } = require('./_shared/parseParams')
 
 /**
  * 结果缓存：同一 uniqueId 在 TTL 内复用上次抓取结果。
@@ -231,7 +253,7 @@ function setCached(uniqueId, info) {
 
 exports.main = async (event) => {
   try {
-    const { streamerId, uniqueId: inputUniqueId } = parseParams(event)
+    const { streamerId, uniqueId: inputUniqueId } = parseParams(event, ['streamerId', 'uniqueId'])
 
     // 支持直接传入抖音号查询；否则按内置映射表查询
     let uniqueId = inputUniqueId

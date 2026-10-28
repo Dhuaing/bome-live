@@ -11,6 +11,7 @@ const https = require('https');
 const fs = require('fs');
 const path = require('path');
 const { normalizeUniqueId, readFollows, writeFollows } = require('./follows-store');
+const { resolveRoomUrl } = require('./douyin');
 const { CLOUD_GATEWAY_HOST: GATEWAY_HOST } = require('./cloud-env');
 
 const root = path.join(__dirname, '..', process.env.TARO_OUTPUT_DIR || 'dist-h5');
@@ -63,7 +64,7 @@ const LOCAL_HANDLERS = {
         uniqueId,
         name: params.name || uniqueId,
         avatar: params.avatar || '',
-        roomUrl: params.roomUrl || `https://live.douyin.com/${uniqueId}`,
+        roomUrl: resolveRoomUrl(params.roomUrl, uniqueId),
         platform: 'douyin',
         category: '',
         description: '',

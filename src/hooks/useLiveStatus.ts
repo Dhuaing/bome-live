@@ -1,6 +1,6 @@
-import { useState, useEffect, useCallback, useRef } from 'react';
-import { fetchLiveStatus, invalidateLiveStatus } from '@/services/liveStatusCache';
-import type { LiveStatusResult } from '@/services/streamer';
+import { useEffect } from 'react';
+import { usePolling } from './usePolling';
+import { useStatusLoader } from './useStatusLoader';
 
 interface UseLiveStatusOptions {
   /** 抖音号（唯一标识，关注记录的 id 与它相同） */
@@ -10,7 +10,7 @@ interface UseLiveStatusOptions {
 }
 
 interface UseLiveStatusResult {
-  status: LiveStatusResult | null;
+  status: ReturnType<typeof useStatusLoader>['data'];
   loading: boolean;
   error: string | null;
   refresh: () => Promise<void>;
@@ -18,65 +18,33 @@ interface UseLiveStatusResult {
 
 /**
  * 查询单个主播的实时直播状态，支持轮询。
- * 走 services/liveStatusCache 的共享缓存，与列表页共用同一份结果，
- * 避免详情页和列表页对同一主播各查一遍。
+ * 走 services/liveStatusCache 的共享缓存，与列表页共用同一份结果。
  * 查询失败不回退 mock，保留上一次结果并记录 error。
+ *
+ * 职责划分：
+ * - useStatusLoader：加载 + 状态机 + 卸载保护
+ * - usePolling：轮询节奏
+ * - 本 hook：只做编排
  */
 export function useLiveStatus({
   uniqueId,
   autoFetch = true,
   interval = 0
 }: UseLiveStatusOptions): UseLiveStatusResult {
-  const [status, setStatus] = useState<LiveStatusResult | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
-  const cancelledRef = useRef(false);
+  const { data, loading, error, load, markAlive } = useStatusLoader(uniqueId);
 
-  const load = useCallback(
-    async (force = false) => {
-      if (!uniqueId) {
-        setLoading(false);
-        return;
-      }
-      if (force) invalidateLiveStatus(uniqueId);
-      setLoading(true);
-      setError(null);
-      try {
-        const res = await fetchLiveStatus(uniqueId);
-        if (cancelledRef.current) return;
-        setStatus(res);
-      } catch (e: any) {
-        if (cancelledRef.current) return;
-        setError(e?.message || '获取直播状态失败');
-        console.error('[useLiveStatus] failed:', e);
-      } finally {
-        if (!cancelledRef.current) setLoading(false);
-      }
-    },
-    [uniqueId]
-  );
-
+  // 卸载后不再 setState
   useEffect(() => {
-    cancelledRef.current = false;
-    return () => {
-      cancelledRef.current = true;
-    };
-  }, []);
+    markAlive(true);
+    return () => markAlive(false);
+  }, [markAlive]);
 
-  useEffect(() => {
-    if (autoFetch) {
-      load();
-    }
-  }, [autoFetch, load]);
+  usePolling({
+    interval: autoFetch ? interval : 0,
+    enabled: autoFetch,
+    // 首轮走缓存，后续轮次强制刷新
+    task: (silent) => load(!silent)
+  });
 
-  // 轮询
-  useEffect(() => {
-    if (!interval || !autoFetch) return;
-    const timer = setInterval(() => load(true), interval);
-    return () => clearInterval(timer);
-  }, [interval, autoFetch, load]);
-
-  const refresh = useCallback(() => load(true), [load]);
-
-  return { status, loading, error, refresh };
+  return { status: data, loading, error, refresh: () => load(true) };
 }

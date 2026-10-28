@@ -5,19 +5,10 @@ import classnames from 'classnames';
 import { useStreamerStore } from '@/store/streamer';
 import { getStreamerStatus } from '@/services/streamer';
 import { useFollowsWithStatus } from '@/hooks/useFollowsWithStatus';
+import { normalizeUniqueId, isValidUniqueId } from '@/utils/douyin';
 import StreamerCard from '@/components/StreamerCard';
 import EmptyState from '@/components/EmptyState';
 import styles from './index.module.scss';
-
-/** 支持直接填抖音号，也支持粘贴直播间地址 */
-function parseUniqueId(input: string): string {
-  return String(input || '')
-    .trim()
-    .replace(/^https?:\/\/live\.douyin\.com\//i, '')
-    .replace(/[?#].*$/, '')
-    .replace(/\/+$/, '')
-    .trim();
-}
 
 const SubscribePage: React.FC = () => {
   const { isFollowed, toggleFollow } = useStreamerStore();
@@ -28,16 +19,23 @@ const SubscribePage: React.FC = () => {
 
   const livingCount = list.filter((s) => s.status === 'living').length;
 
-  const handleAdd = async () => {
-    const uniqueId = parseUniqueId(input);
-    if (!uniqueId) {
+  /** 校验输入，返回可用的抖音号；不合法时给出提示并返回空串 */
+  const validateInput = (raw: string): string => {
+    const uniqueId = normalizeUniqueId(raw);
+    if (!isValidUniqueId(uniqueId)) {
       Taro.showToast({ title: '请输入抖音号', icon: 'none' });
-      return;
+      return '';
     }
     if (isFollowed(uniqueId)) {
       Taro.showToast({ title: '已经关注过了', icon: 'none' });
-      return;
+      return '';
     }
+    return uniqueId;
+  };
+
+  const handleAdd = async () => {
+    const uniqueId = validateInput(input);
+    if (!uniqueId) return;
 
     setAdding(true);
     try {

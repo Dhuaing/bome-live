@@ -2,6 +2,7 @@ import React, { createContext, useContext, useState, useEffect, useCallback } fr
 import Taro from '@tarojs/taro';
 import { getUserFollows, toggleFollow as requestToggleFollow } from '@/services/streamer';
 import type { FollowTarget, FollowedStreamer } from '@/services/streamer';
+import { resolveRoomUrl, isValidUniqueId } from '@/utils/douyin';
 
 interface StreamerStore {
   /** 关注的主播完整记录（服务端持久化） */
@@ -15,9 +16,6 @@ interface StreamerStore {
 }
 
 const StreamerContext = createContext<StreamerStore | null>(null);
-
-// 抖音号允许字母/数字/下划线/点/中划线，不能为空
-const VALID_UNIQUE_ID = /^[\w.-]+$/;
 
 export const StreamerProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [follows, setFollows] = useState<FollowedStreamer[]>([]);
@@ -52,7 +50,7 @@ export const StreamerProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   const toggleFollow = useCallback(
     async (target: FollowTarget) => {
       const uniqueId = String(target?.uniqueId || '').trim();
-      if (!uniqueId || !VALID_UNIQUE_ID.test(uniqueId)) {
+      if (!isValidUniqueId(uniqueId)) {
         Taro.showToast({ title: '该主播未接入抖音号', icon: 'none' });
         return;
       }
@@ -74,7 +72,7 @@ export const StreamerProvider: React.FC<{ children: React.ReactNode }> = ({ chil
                   uniqueId,
                   name: target.name || uniqueId,
                   avatar: target.avatar || '',
-                  roomUrl: target.roomUrl || `https://live.douyin.com/${uniqueId}`,
+                  roomUrl: resolveRoomUrl(target.roomUrl, uniqueId),
                   platform: 'douyin',
                   category: '',
                   description: '',

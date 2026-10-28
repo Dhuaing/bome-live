@@ -16,21 +16,7 @@ const COLLECTION = 'follows'
 const VALID_UNIQUE_ID = /^[\w.-]+$/
 
 /** 兼容 HTTP 网关调用（参数在 event.body / queryStringParameters） */
-function parseParams(event) {
-  if (!event || typeof event !== 'object') return {}
-  // 直接调用（小程序 Taro.cloud.callFunction）时参数就在顶层
-  if (event.uniqueId || event.streamerId) return event
-  const merged = Object.assign({}, event.queryStringParameters, event.pathParameters)
-  if (event.body) {
-    try {
-      const body = typeof event.body === 'string' ? JSON.parse(event.body) : event.body
-      Object.assign(merged, body)
-    } catch (e) {
-      // body 非 JSON，忽略
-    }
-  }
-  return merged
-}
+const { parseParams } = require('./_shared/parseParams')
 
 exports.main = async (event) => {
   try {
@@ -39,7 +25,7 @@ exports.main = async (event) => {
       return { code: -1, message: '未获取到用户身份', data: null }
     }
 
-    const params = parseParams(event)
+    const params = parseParams(event, ['uniqueId', 'streamerId'])
     // 兼容老字段名 streamerId
     const uniqueId = String(params.uniqueId || params.streamerId || '').trim()
     const action = params.action

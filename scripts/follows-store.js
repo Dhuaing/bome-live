@@ -12,17 +12,10 @@
  */
 const fs = require('fs');
 const path = require('path');
+const { normalizeUniqueId } = require('./douyin');
 
 const FILE = path.join(__dirname, 'follows.json');
 const BACKUP = `${FILE}.bak`;
-
-/** 把用户输入规整成抖音号：支持直接填数字、或粘贴直播间地址 */
-function normalizeUniqueId(input) {
-  let v = String(input || '').trim();
-  v = v.replace(/^https?:\/\/live\.douyin\.com\//i, '');
-  v = v.replace(/[?#].*$/, '');
-  return v.replace(/\/+$/, '').trim();
-}
 
 /**
  * 读取关注列表。

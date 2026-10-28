@@ -19,13 +19,12 @@ const https = require('https');
 const { spawn } = require('child_process');
 const { readFollows, FILE: FOLLOWS_FILE } = require('./follows-store');
 const { CLOUD_GATEWAY_HOST } = require('./cloud-env');
+const { resolveRoomUrl } = require('./douyin');
+const { evaluate, formatMessage } = require('./watch-rules');
 
 const ROOT = path.join(__dirname, '..');
 const CONFIG_FILE = path.join(__dirname, 'watch-live.config.json');
 const STATE_FILE = path.join(__dirname, '.watch-state.json');
-
-/** 持续直播时，认定"换了一场"的最小开播时间差，用于过滤 liveStartTime 不稳定造成的误判 */
-const SESSION_CHANGE_MIN_MS = 5 * 60 * 1000;
 
 const DEFAULT_CONFIG = {
   triggerId: '',
@@ -100,12 +99,9 @@ function postJson(host, pathname, body) {
   });
 }
 
-function notify(config, message) {
+/** 执行 nanobot 推送命令，返回是否被接受（不代表微信已收到） */
+function runNanobot(config, message) {
   return new Promise((resolve) => {
-    if (!config.triggerId) {
-      console.error('[watch] 未配置 triggerId，跳过推送');
-      return resolve(false);
-    }
     const argv = [].concat(config.nanobotArgs || [], ['trigger', config.triggerId, message]);
     const child = spawn(config.nanobotExe || 'python', argv, {
       cwd: config.nanobotCwd || ROOT,
@@ -124,34 +120,73 @@ function notify(config, message) {
       console.error('[watch] 推送命令启动失败:', e.message);
       resolve(false);
     });
-    child.on('close', (code) => {
-      if (code !== 0) {
-        const detail = (stderr || stdout).slice(0, 300);
-        console.error(`[watch] 推送失败 (exit ${code}):`, detail);
-        if (!detail) {
-          console.error(
-            '[watch] 无输出通常说明 nanobotExe 不是可用的 python（如 Windows 应用商店的占位程序），' +
-              '请在 scripts/watch-live.config.json 里填 Python 的绝对路径。'
-          );
-        }
-        return resolve(false);
-      }
-      // 注意：exit 0 只代表 nanobot 已接受并「入队」，不代表微信真的收到了。
-      // 真正投递由 gateway 的 outbound dispatcher 异步完成，失败只会写进 nanobot 的日志
-      // （C:\Users\<用户>\.nanobot\logs\gateway.log），这里看不到。
-      console.log(`[watch] 已提交到 nanobot：${(stdout || '').trim() || message.replace(/\n/g, ' ')}`);
-      resolve(true);
-    });
+    child.on('close', (code) => resolve(onNanobotClose({ code, stdout, stderr, message })));
   });
 }
 
-function formatMessage(follow, info) {
-  const name = info.nickname || follow.name || follow.uniqueId;
-  const lines = [`🔴 ${name} 开播了`];
-  if (info.roomTitle) lines.push(`直播间：${info.roomTitle}`);
-  if (info.viewerCount) lines.push(`在线人数：${info.viewerCount}`);
-  lines.push(info.roomUrl || follow.roomUrl || `https://live.douyin.com/${follow.uniqueId}`);
-  return lines.join('\n');
+/** 处理推送命令退出：成功与否的日志都在这里 */
+function onNanobotClose({ code, stdout, stderr, message }) {
+  if (code !== 0) {
+    const detail = (stderr || stdout).slice(0, 300);
+    console.error(`[watch] 推送失败 (exit ${code}):`, detail);
+    if (!detail) {
+      console.error(
+        '[watch] 无输出通常说明 nanobotExe 不是可用的 python（如 Windows 应用商店的占位程序），' +
+          '请在 scripts/watch-live.config.json 里填 Python 的绝对路径。'
+      );
+    }
+    return false;
+  }
+  // 注意：exit 0 只代表 nanobot 已接受并「入队」，不代表微信真的收到了。
+  // 真正投递由 gateway 的 outbound dispatcher 异步完成，失败只会写进 nanobot 的日志
+  // （C:\Users\<用户>\.nanobot\logs\gateway.log），这里看不到。
+  console.log(`[watch] 已提交到 nanobot：${(stdout || '').trim() || message.replace(/\n/g, ' ')}`);
+  return true;
+}
+
+function notify(config, message) {
+  if (!config.triggerId) {
+    console.error('[watch] 未配置 triggerId，跳过推送');
+    return Promise.resolve(false);
+  }
+  return runNanobot(config, message);
+}
+
+/** 查询单个主播的状态；失败返回 null（调用方保留上次状态） */
+async function queryStatus(config, uniqueId) {
+  try {
+    const res = await postJson(config.gatewayHost, '/getStreamerStatus', { uniqueId });
+    if (!res || res.code !== 0 || !res.data) {
+      console.warn(
+        `[watch] ${uniqueId} 查询失败：${(res && res.message) || '无数据'}（保留上次状态）`
+      );
+      return null;
+    }
+    return res.data;
+  } catch (e) {
+    console.warn(`[watch] ${uniqueId} 请求失败：${e.message}（保留上次状态）`);
+    return null;
+  }
+}
+
+/** 处理单个主播：查询 → 判定 → 记录状态 → 必要时推送 */
+async function processOne({ config, follow, state }) {
+  const uniqueId = follow.uniqueId;
+  if (!uniqueId) return false;
+
+  const info = await queryStatus(config, uniqueId);
+  if (!info) return false;
+
+  const { next, notify: shouldPush, current } = evaluate(state[uniqueId], info);
+  state[uniqueId] = next;
+
+  if (shouldPush) {
+    await notify(config, formatMessage(follow, info, resolveRoomUrl(follow.roomUrl, uniqueId)));
+  }
+
+  const time = new Date().toLocaleTimeString('zh-CN');
+  console.log(`[watch] ${time} ${uniqueId} ${current}${shouldPush ? ' → 已推送' : ''}`);
+  return shouldPush;
 }
 
 async function runRound(config) {
@@ -165,57 +200,7 @@ async function runRound(config) {
   let pushed = 0;
 
   for (const follow of follows) {
-    const uniqueId = follow.uniqueId;
-    if (!uniqueId) continue;
-
-    let res;
-    try {
-      res = await postJson(config.gatewayHost, '/getStreamerStatus', { uniqueId });
-    } catch (e) {
-      console.warn(`[watch] ${uniqueId} 请求失败：${e.message}（保留上次状态）`);
-      continue;
-    }
-    if (!res || res.code !== 0 || !res.data) {
-      console.warn(`[watch] ${uniqueId} 查询失败：${(res && res.message) || '无数据'}（保留上次状态）`);
-      continue;
-    }
-
-    const info = res.data;
-    const current = info.status === 'living' ? 'living' : 'offline';
-    const startTime = info.liveStartTime > 0 ? info.liveStartTime : 0;
-    const prev = state[uniqueId];
-
-    let shouldNotify = false;
-    if (!prev) {
-      // 首次见到该主播：静默记录当前状态，不补推历史开播
-      shouldNotify = false;
-    } else if (prev.status === 'offline' && current === 'living') {
-      shouldNotify = true;
-    } else if (
-      prev.status === 'living' &&
-      current === 'living' &&
-      prev.sessionKey > 0 &&
-      startTime > 0 &&
-      Math.abs(startTime - prev.sessionKey) > SESSION_CHANGE_MIN_MS
-    ) {
-      // 一直在播但开播时间跳变 → 中间新开了一场（差值门限用于过滤 liveStartTime 不稳定的情况）
-      shouldNotify = true;
-    }
-
-    state[uniqueId] = {
-      status: current,
-      sessionKey: current === 'living' ? startTime || (prev && prev.sessionKey) || 0 : 0,
-      lastCheckedAt: Date.now()
-    };
-
-    if (shouldNotify) {
-      pushed += 1;
-      await notify(config, formatMessage(follow, info));
-    }
-
-    console.log(
-      `[watch] ${new Date().toLocaleTimeString('zh-CN')} ${uniqueId} ${current}${shouldNotify ? ' → 已推送' : ''}`
-    );
+    if (await processOne({ config, follow, state })) pushed += 1;
   }
 
   writeState(state);

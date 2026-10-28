@@ -4,6 +4,7 @@ import Taro, { useRouter } from '@tarojs/taro';
 import classnames from 'classnames';
 import { platformMap } from '@/constants/platform';
 import { formatCount, formatDuration } from '@/utils/time';
+import { resolveRoomUrl } from '@/utils/douyin';
 import { useStreamerStore } from '@/store/streamer';
 import { useLiveStatus } from '@/hooks/useLiveStatus';
 import EmptyState from '@/components/EmptyState';
@@ -30,7 +31,7 @@ const StreamerDetailPage: React.FC = () => {
   const isLiving = liveStatus?.status === 'living';
   const displayName = liveStatus?.nickname || record?.name || uniqueId;
   const displayAvatar = liveStatus?.avatar || record?.avatar || '';
-  const displayRoomUrl = liveStatus?.roomUrl || record?.roomUrl || `https://live.douyin.com/${uniqueId}`;
+  const displayRoomUrl = resolveRoomUrl(liveStatus?.roomUrl || record?.roomUrl, uniqueId);
   const displayRoomTitle = liveStatus?.roomTitle || '';
   const followed = isFollowed(uniqueId);
   const platform = platformMap.douyin;
