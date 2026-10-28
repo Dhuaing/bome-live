@@ -22,7 +22,8 @@ const VALID_UNIQUE_ID = /^[\w.-]+$/;
 export const StreamerProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [follows, setFollows] = useState<FollowedStreamer[]>([]);
   const [followedIds, setFollowedIds] = useState<string[]>([]);
-  const [loading, setLoading] = useState(false);
+  // 初始为 true：首帧还没拉到数据，不应被当成"确实没有关注"
+  const [loading, setLoading] = useState(true);
 
   const refreshFollows = useCallback(async () => {
     setLoading(true);

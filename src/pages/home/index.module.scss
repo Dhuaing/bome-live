@@ -119,6 +119,7 @@
 }
 
 .roomTitle {
+  display: block; // Text 默认 inline，text-ellipsis 需要 block 才生效
   font-size: $font-size-md;
   color: rgba(255, 255, 255, 0.9);
   margin-bottom: $spacing-sm;
@@ -152,11 +153,7 @@
   font-size: $font-size-md;
   font-weight: $font-weight-semibold;
   border-radius: $radius-button;
-
-  &:active {
-    opacity: 0.9;
-    transform: scale(0.98);
-  }
+  transition: opacity $transition-fast, transform $transition-fast;
 }
 
 .secondaryBtn {
@@ -167,10 +164,20 @@
   color: $color-text-white;
   font-size: $font-size-md;
   border-radius: $radius-button;
+  transition: opacity $transition-fast;
+}
 
-  &:active {
-    opacity: 0.8;
-  }
+// 按压态：H5 走 :active，小程序走 hover-class="pressed"。
+// WXSS 不支持 :active，所以两套都要写，否则小程序端没有按压反馈。
+.primaryBtn:active,
+.primaryBtn.pressed {
+  opacity: 0.9;
+  transform: scale(0.98);
+}
+
+.secondaryBtn:active,
+.secondaryBtn.pressed {
+  opacity: 0.8;
 }
 
 .offlineTip {

@@ -27,6 +27,7 @@
 }
 
 .name {
+  display: block; // Taro 的 Text 默认 inline，块级间距需要 block
   font-size: $font-size-xxl;
   font-weight: $font-weight-bold;
   color: $color-text-primary;
@@ -60,11 +61,7 @@
   font-size: $font-size-md;
   font-weight: $font-weight-semibold;
   border-radius: $radius-button;
-
-  &:active {
-    opacity: 0.9;
-    transform: scale(0.98);
-  }
+  transition: opacity $transition-fast, transform $transition-fast;
 }
 
 .followed {
@@ -124,6 +121,7 @@
 }
 
 .roomTitle {
+  display: block; // Text 默认 inline，margin-bottom 需要 block 才生效
   font-size: $font-size-md;
   color: rgba(255, 255, 255, 0.9);
   margin-bottom: $spacing-md;
@@ -150,11 +148,7 @@
   font-size: $font-size-md;
   font-weight: $font-weight-semibold;
   border-radius: $radius-button;
-
-  &:active {
-    opacity: 0.9;
-    transform: scale(0.98);
-  }
+  transition: opacity $transition-fast, transform $transition-fast;
 }
 
 .offlineBtn {
@@ -165,10 +159,25 @@
   color: $color-text-white;
   font-size: $font-size-md;
   border-radius: $radius-button;
+  transition: opacity $transition-fast;
+}
 
-  &:active {
-    opacity: 0.8;
-  }
+// 按压态：H5 用 :active，小程序用 hover-class="pressed"（WXSS 不支持 :active）
+.followBtn:active,
+.followBtn.pressed {
+  opacity: 0.9;
+  transform: scale(0.98);
+}
+
+.enterBtn:active,
+.enterBtn.pressed {
+  opacity: 0.9;
+  transform: scale(0.98);
+}
+
+.offlineBtn:active,
+.offlineBtn.pressed {
+  opacity: 0.8;
 }
 
 .description {
@@ -180,6 +189,7 @@
 }
 
 .descTitle {
+  display: block; // Text 默认 inline，否则标题与内容挤在同一行
   font-size: $font-size-md;
   font-weight: $font-weight-semibold;
   color: $color-text-primary;
@@ -187,7 +197,9 @@
 }
 
 .descContent {
+  display: block;
   font-size: $font-size-sm;
   color: $color-text-secondary;
   line-height: 1.6;
+  white-space: pre-line; // 内容里用 \n 换行
 }

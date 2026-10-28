@@ -8,6 +8,7 @@
     "experimentalDecorators": true,
     "noImplicitAny": false,
     "allowSyntheticDefaultImports": true,
+    "esModuleInterop": true,
     "outDir": "lib",
     "noUnusedLocals": true,
     "noUnusedParameters": true,
@@ -19,10 +20,12 @@
     "allowJs": true,
     "resolveJsonModule": true,
     "typeRoots": ["node_modules/@types"],
+    "skipLibCheck": true,
     "paths": {
       "@/*": ["src/*"]
     }
   },
   "include": ["src", "types"],
+  "exclude": ["node_modules", "dist", "dist-h5", "dist-weapp"],
   "compileOnSave": false
 }

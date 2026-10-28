@@ -67,7 +67,10 @@ $transition-slow: 0.35s ease;
 // 常用 Mixin
 // ============================================
 // 单行文本省略
+// 注意：必须显式 display:block。Taro 的 <Text> 默认 inline，
+// 而 text-overflow:ellipsis 对 inline 元素无效，会导致长文本直接溢出/挤压兄弟节点。
 @mixin text-ellipsis {
+  display: block;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -114,6 +117,11 @@ $transition-slow: 0.35s ease;
 // Button 样式重置与保护
 // 使用方法：@include button-reset;
 @mixin button-reset {
+  // 关键：解除 Taro H5 的 taro-button-core 默认 width:100% / margin:auto。
+  // 不重置 width 时，flex:1 的按钮会被算成 0 宽（首页主按钮不可见），
+  // 非 flex 的按钮会横跨整行挤掉兄弟节点（详情页名字被压成竖排）。
+  width: auto;
+  min-width: 0;
   padding: 0;
   margin: 0;
   line-height: normal;

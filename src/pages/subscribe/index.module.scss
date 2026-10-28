@@ -28,12 +28,14 @@
 }
 
 .notifyText {
+  display: block; // Text 默认 inline，否则与 notifySub 挤在一行
   font-size: $font-size-md;
   color: $color-text-primary;
   font-weight: $font-weight-medium;
 }
 
 .notifySub {
+  display: block;
   font-size: $font-size-xs;
   color: $color-text-tertiary;
   margin-top: 4rpx;
@@ -71,6 +73,12 @@
   justify-content: center;
 }
 
+// 按压态：H5 用 :active，小程序用 hover-class="pressed"
+.addBtn:active,
+.addBtn.pressed {
+  opacity: 0.85;
+}
+
 .addBtnDisabled {
   opacity: 0.6;
 }
@@ -95,12 +103,4 @@
   padding: 4rpx 14rpx;
   border-radius: $radius-round;
   margin-left: $spacing-sm;
-}
-
-.liveTagDot {
-  width: 10rpx;
-  height: 10rpx;
-  border-radius: 50%;
-  background: $color-primary;
-  margin-right: 8rpx;
 }

@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { View, Text, Input, ScrollView } from '@tarojs/components';
+import { View, Text, Input } from '@tarojs/components';
 import Taro from '@tarojs/taro';
 import classnames from 'classnames';
 import { useStreamerStore } from '@/store/streamer';
@@ -24,7 +24,7 @@ const SubscribePage: React.FC = () => {
   const [input, setInput] = useState('');
   const [adding, setAdding] = useState(false);
   // 关注列表（服务端持久化）+ 实时状态，与首页同一套逻辑
-  const { list, setStatuses } = useFollowsWithStatus();
+  const { list, setStatus, loading } = useFollowsWithStatus();
 
   const livingCount = list.filter((s) => s.status === 'living').length;
 
@@ -49,7 +49,7 @@ const SubscribePage: React.FC = () => {
         avatar: info.avatar,
         roomUrl: info.roomUrl
       });
-      setStatuses((prev) => ({ ...prev, [uniqueId]: info }));
+      setStatus(uniqueId, info);
       setInput('');
       Taro.showToast({ title: '关注成功', icon: 'success' });
     } catch (e: any) {
@@ -60,7 +60,7 @@ const SubscribePage: React.FC = () => {
   };
 
   return (
-    <ScrollView scrollY className={styles.page}>
+    <View className={styles.page}>
       <View className={styles.notifyBar}>
         <View className={styles.notifyInfo}>
           <Text className={styles.notifyIcon}>🔔</Text>
@@ -82,6 +82,8 @@ const SubscribePage: React.FC = () => {
         />
         <View
           className={classnames(styles.addBtn, adding && styles.addBtnDisabled)}
+          hoverClass={styles.pressed}
+          hoverStayTime={80}
           onClick={adding ? undefined : handleAdd}
         >
           {adding ? '添加中' : '添加'}
@@ -90,12 +92,10 @@ const SubscribePage: React.FC = () => {
 
       {list.length > 0 && (
         <View className={styles.sectionTitle}>
-          共 {list.length} 位订阅
+          {/* Text 里不能嵌套 View（小程序渲染层不支持），改用纯文本 */}
+          <Text>共 {list.length} 位订阅</Text>
           {livingCount > 0 && (
-            <Text className={styles.liveTag}>
-              <View className={styles.liveTagDot} />
-              {livingCount} 位直播中
-            </Text>
+            <Text className={styles.liveTag}>· {livingCount} 位直播中</Text>
           )}
         </View>
       )}
@@ -110,11 +110,13 @@ const SubscribePage: React.FC = () => {
               onFollow={toggleFollow}
             />
           ))
+        ) : loading ? (
+          <EmptyState text="加载中…" icon="⏳" />
         ) : (
           <EmptyState text="还没有关注的主播，输入抖音号添加" icon="⭐" />
         )}
       </View>
-    </ScrollView>
+    </View>
   );
 };
 

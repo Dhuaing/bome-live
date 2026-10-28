@@ -196,6 +196,39 @@ function parseParams(event) {
   return merged
 }
 
+/**
+ * 结果缓存：同一 uniqueId 在 TTL 内复用上次抓取结果。
+ *
+ * 为什么需要：
+ * 每次查询要抓 2 个页面（首页拿 cookie + 直播间页），而前端有多个页面
+ * 会查同一个主播。没有缓存时请求量会成倍放大，很容易触发抖音风控。
+ *
+ * 云函数实例在热启动期间复用同一进程，模块级 Map 可以跨调用生效；
+ * 冷启动会清空，属于可接受的降级（只是少命中一次缓存）。
+ */
+const CACHE_TTL_MS = 25 * 1000
+const CACHE_MAX_ENTRIES = 200
+const resultCache = new Map()
+
+function getCached(uniqueId) {
+  const entry = resultCache.get(uniqueId)
+  if (!entry) return null
+  if (Date.now() - entry.at > CACHE_TTL_MS) {
+    resultCache.delete(uniqueId)
+    return null
+  }
+  return entry.info
+}
+
+function setCached(uniqueId, info) {
+  // 简单的容量控制，避免长期运行累积
+  if (resultCache.size >= CACHE_MAX_ENTRIES) {
+    const oldest = resultCache.keys().next().value
+    if (oldest !== undefined) resultCache.delete(oldest)
+  }
+  resultCache.set(uniqueId, { info, at: Date.now() })
+}
+
 exports.main = async (event) => {
   try {
     const { streamerId, uniqueId: inputUniqueId } = parseParams(event)
@@ -213,7 +246,9 @@ exports.main = async (event) => {
       fallbackName = conf.name
     }
 
-    const info = await queryByUniqueId(uniqueId)
+    const cached = getCached(uniqueId)
+    const info = cached || (await queryByUniqueId(uniqueId))
+    if (!cached) setCached(uniqueId, info)
 
     return {
       code: 0,
@@ -235,7 +270,7 @@ exports.main = async (event) => {
         roomCover: info.roomCover,
         roomUrl: info.roomUrl,
         liveStartTime: info.liveStartTime,
-        source: 'ssr'
+        source: cached ? 'ssr-cache' : 'ssr'
       }
     }
   } catch (err) {

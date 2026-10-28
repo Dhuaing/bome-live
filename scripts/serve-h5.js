@@ -11,12 +11,10 @@ const https = require('https');
 const fs = require('fs');
 const path = require('path');
 const { normalizeUniqueId, readFollows, writeFollows } = require('./follows-store');
+const { CLOUD_GATEWAY_HOST: GATEWAY_HOST } = require('./cloud-env');
 
 const root = path.join(__dirname, '..', process.env.TARO_OUTPUT_DIR || 'dist-h5');
 const port = process.env.PORT || 3000;
-// 云函数 HTTP 网关默认域名（CloudBase 控制台 → HTTP 访问路径）
-const GATEWAY_HOST =
-  process.env.TCB_GATEWAY_HOST || 'bome-app-d6gb6gk0j89b15e5e-1488077222.ap-shanghai.app.tcloudbase.com';
 
 const types = {
   '.html': 'text/html; charset=utf-8',
@@ -49,13 +47,15 @@ const LOCAL_HANDLERS = {
     };
   },
 
-  toggleFollow(params) {
+  async toggleFollow(params) {
     const uniqueId = normalizeUniqueId(params.uniqueId);
     const action = params.action;
     if (!uniqueId || (action !== 'follow' && action !== 'unfollow')) {
       return { code: -1, message: '参数不完整', data: null };
     }
 
+    // readFollows 在文件损坏时会抛错（不再静默返回 []），
+    // 这样绝不会把损坏当成"空列表"再回写覆盖掉真实数据。
     let list = readFollows();
     if (action === 'follow') {
       const record = {
@@ -77,7 +77,7 @@ const LOCAL_HANDLERS = {
       list = list.filter((f) => f.uniqueId !== uniqueId);
     }
 
-    writeFollows(list);
+    await writeFollows(list);
     return {
       code: 0,
       message: action === 'follow' ? '关注成功' : '已取消关注',
@@ -128,13 +128,22 @@ function proxy(req, res) {
 }
 
 http.createServer((req, res) => {
-  const pathname = decodeURIComponent(req.url.split('?')[0]);
+  // decodeURIComponent 对畸形百分号编码会抛 URIError。
+  // 必须捕获：否则异常从 http 回调里逃逸，整个服务进程会直接退出。
+  let pathname;
+  try {
+    pathname = decodeURIComponent(req.url.split('?')[0]);
+  } catch (e) {
+    res.writeHead(400, { 'Content-Type': 'text/plain; charset=utf-8' });
+    res.end('400 Bad Request: 非法的 URL 编码');
+    return;
+  }
 
   // 1. 本地实现的云函数（关注列表）
   if (pathname.startsWith('/api/')) {
     const name = pathname.slice('/api/'.length);
     if (Object.prototype.hasOwnProperty.call(LOCAL_HANDLERS, name)) {
-      readBody(req).then((raw) => {
+      readBody(req).then(async (raw) => {
         let params = {};
         try {
           params = raw ? JSON.parse(raw) : {};
@@ -142,8 +151,10 @@ http.createServer((req, res) => {
           params = {};
         }
         try {
-          sendJson(res, LOCAL_HANDLERS[name](params));
+          sendJson(res, await LOCAL_HANDLERS[name](params));
         } catch (e) {
+          // 关注列表损坏等业务错误：如实返回，不吞掉
+          console.error(`[serve-h5] ${name} 失败:`, e.message);
           sendJson(res, { code: -1, message: e.message || '本地操作失败', data: null });
         }
       });
@@ -154,14 +165,24 @@ http.createServer((req, res) => {
     return;
   }
 
-  // 3. 静态文件
+  // 3. 静态文件（含路径穿越防护）
   let p = pathname;
   if (p === '/') p = '/index.html';
-  const fp = path.join(root, p);
+
+  const rootAbs = path.resolve(root);
+  const fp = path.resolve(rootAbs, '.' + p);
+
+  // 必须落在 root 目录内，否则 ../ 可以读到项目里任意文件
+  if (fp !== rootAbs && !fp.startsWith(rootAbs + path.sep)) {
+    res.writeHead(403, { 'Content-Type': 'text/plain; charset=utf-8' });
+    res.end('403 Forbidden');
+    return;
+  }
+
   fs.readFile(fp, (e, d) => {
     if (e) {
       // SPA 回退 index.html
-      fs.readFile(path.join(root, 'index.html'), (e2, d2) => {
+      fs.readFile(path.join(rootAbs, 'index.html'), (e2, d2) => {
         if (e2) {
           res.writeHead(404);
           res.end('404');

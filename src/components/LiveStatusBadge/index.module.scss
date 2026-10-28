@@ -2,6 +2,7 @@
 
 .badge {
   display: inline-flex;
+  flex-shrink: 0; // 名字用 flex:1 占位后，徽章不能被压缩
   align-items: center;
   padding: 4rpx 16rpx;
   border-radius: $radius-round;

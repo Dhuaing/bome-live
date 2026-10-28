@@ -57,6 +57,8 @@ const StreamerCard: React.FC<StreamerCardProps> = ({ streamer, isFollowed, onFol
       </View>
       <View
         className={classnames(styles.followBtn, isFollowed && styles.followed)}
+        hoverClass={styles.pressed}
+        hoverStayTime={80}
         onClick={handleFollow}
       >
         {isFollowed ? '已关注' : '+ 关注'}

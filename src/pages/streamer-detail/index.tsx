@@ -74,6 +74,8 @@ const StreamerDetailPage: React.FC = () => {
         </View>
         <Button
           className={classnames(styles.followBtn, followed && styles.followed)}
+          hoverClass={styles.pressed}
+          hoverStayTime={80}
           onClick={handleFollow}
         >
           {followed ? '已关注' : '+ 关注'}
@@ -93,7 +95,7 @@ const StreamerDetailPage: React.FC = () => {
                 <Text className={styles.metaItem}>👁 {formatCount(liveStatus?.viewerCount || 0)}</Text>
                 <Text className={styles.metaItem}>⏱ {formatDuration(liveStatus?.liveStartTime || 0)}</Text>
               </View>
-              <Button className={styles.enterBtn} onClick={handleCopyRoom}>
+              <Button className={styles.enterBtn} hoverClass={styles.pressed} hoverStayTime={80} onClick={handleCopyRoom}>
                 进入直播间
               </Button>
             </>
@@ -103,7 +105,7 @@ const StreamerDetailPage: React.FC = () => {
               {displayRoomTitle ? (
                 <Text className={styles.roomTitle}>最近直播间：{displayRoomTitle}</Text>
               ) : null}
-              <Button className={styles.offlineBtn} onClick={handleCopyRoom}>
+              <Button className={styles.offlineBtn} hoverClass={styles.pressed} hoverStayTime={80} onClick={handleCopyRoom}>
                 复制直播间地址
               </Button>
             </>

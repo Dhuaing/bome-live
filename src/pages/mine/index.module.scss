@@ -32,6 +32,7 @@
 }
 
 .statLabel {
+  display: block; // Text 默认 inline，margin-top 需要 block 才生效
   font-size: $font-size-xs;
   opacity: 0.8;
   margin-top: 4rpx;
@@ -54,10 +55,12 @@
   &:last-child {
     border-bottom: none;
   }
+}
 
-  &:active {
-    background: $color-bg-hover;
-  }
+// 按压态：H5 用 :active，小程序用 hover-class="pressed"（WXSS 不支持 :active）
+.menuItem:active,
+.menuItem.pressed {
+  background: $color-bg-hover;
 }
 
 .menuIcon {

@@ -43,12 +43,22 @@ const MinePage: React.FC = () => {
       </View>
 
       <View className={styles.menuList}>
-        <View className={styles.menuItem} onClick={() => handleMenu('notify')}>
+        <View
+          className={styles.menuItem}
+          hoverClass={styles.pressed}
+          hoverStayTime={80}
+          onClick={() => handleMenu('notify')}
+        >
           <Text className={styles.menuIcon}>🔔</Text>
           <Text className={styles.menuText}>开播提醒设置</Text>
           <Text className={styles.menuArrow}>›</Text>
         </View>
-        <View className={styles.menuItem} onClick={() => handleMenu('about')}>
+        <View
+          className={styles.menuItem}
+          hoverClass={styles.pressed}
+          hoverStayTime={80}
+          onClick={() => handleMenu('about')}
+        >
           <Text className={styles.menuIcon}>ℹ️</Text>
           <Text className={styles.menuText}>关于我们</Text>
           <Text className={styles.menuArrow}>›</Text>

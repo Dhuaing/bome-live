@@ -15,7 +15,13 @@ export const formatCount = (count: number): string => {
  * @param startTime 开播时间戳
  */
 export const formatDuration = (startTime: number): string => {
-  const diff = Date.now() - startTime;
+  // 未开播 / 缺失时长时 startTime 为 0，直接返回占位，
+  // 否则 Date.now() - 0 会算出「498075小时35分钟」这种荒谬值。
+  if (!startTime || !Number.isFinite(startTime) || startTime <= 0) {
+    return '0分钟';
+  }
+  // 设备时钟偏差可能导致 diff 为负，钳到 0 避免出现「-3分钟」
+  const diff = Math.max(0, Date.now() - startTime);
   const hours = Math.floor(diff / (1000 * 60 * 60));
   const minutes = Math.floor((diff % (1000 * 60 * 60)) / (1000 * 60));
   if (hours > 0) {

@@ -1,26 +1,24 @@
-import React, { useEffect } from 'react';
-import Taro, { useDidShow, useDidHide } from '@tarojs/taro';
+import { useEffect } from 'react';
+import type { PropsWithChildren } from 'react';
+import Taro from '@tarojs/taro';
 import { StreamerProvider } from '@/store/streamer';
+import { CLOUD_ENV_ID } from '@/constants/cloud';
 // 全局样式
 import './app.scss';
 
-function App(props) {
+function App({ children }: PropsWithChildren) {
   useEffect(() => {
-    // 仅微信小程序初始化云开发
+    // 仅微信小程序初始化云开发。H5 端没有 Taro.cloud，不初始化。
     if (process.env.TARO_ENV === 'weapp') {
       try {
-        Taro.cloud.init({ env: 'bome-app-d6gb6gk0j89b15e5e', traceUser: true });
-        console.log('[App] cloud init success');
+        Taro.cloud.init({ env: CLOUD_ENV_ID, traceUser: true });
       } catch (e) {
         console.error('[App] cloud init failed:', e);
       }
     }
   }, []);
 
-  useDidShow(() => {});
-  useDidHide(() => {});
-
-  return <StreamerProvider>{props.children}</StreamerProvider>;
+  return <StreamerProvider>{children}</StreamerProvider>;
 }
 
 export default App;

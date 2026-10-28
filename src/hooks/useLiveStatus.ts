@@ -1,5 +1,5 @@
-import { useState, useEffect, useCallback } from 'react';
-import { getStreamerStatus } from '@/services/streamer';
+import { useState, useEffect, useCallback, useRef } from 'react';
+import { fetchLiveStatus, invalidateLiveStatus } from '@/services/liveStatusCache';
 import type { LiveStatusResult } from '@/services/streamer';
 
 interface UseLiveStatusOptions {
@@ -18,40 +18,65 @@ interface UseLiveStatusResult {
 
 /**
  * 查询单个主播的实时直播状态，支持轮询。
+ * 走 services/liveStatusCache 的共享缓存，与列表页共用同一份结果，
+ * 避免详情页和列表页对同一主播各查一遍。
  * 查询失败不回退 mock，保留上一次结果并记录 error。
  */
-export function useLiveStatus({ uniqueId, autoFetch = true, interval = 0 }: UseLiveStatusOptions): UseLiveStatusResult {
+export function useLiveStatus({
+  uniqueId,
+  autoFetch = true,
+  interval = 0
+}: UseLiveStatusOptions): UseLiveStatusResult {
   const [status, setStatus] = useState<LiveStatusResult | null>(null);
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const cancelledRef = useRef(false);
 
-  const fetch = useCallback(async () => {
-    if (!uniqueId) return;
-    setLoading(true);
-    setError(null);
-    try {
-      const res = await getStreamerStatus({ uniqueId });
-      setStatus(res);
-    } catch (e: any) {
-      setError(e.message || '获取直播状态失败');
-      console.error('[useLiveStatus] failed:', e);
-    } finally {
-      setLoading(false);
-    }
-  }, [uniqueId]);
+  const load = useCallback(
+    async (force = false) => {
+      if (!uniqueId) {
+        setLoading(false);
+        return;
+      }
+      if (force) invalidateLiveStatus(uniqueId);
+      setLoading(true);
+      setError(null);
+      try {
+        const res = await fetchLiveStatus(uniqueId);
+        if (cancelledRef.current) return;
+        setStatus(res);
+      } catch (e: any) {
+        if (cancelledRef.current) return;
+        setError(e?.message || '获取直播状态失败');
+        console.error('[useLiveStatus] failed:', e);
+      } finally {
+        if (!cancelledRef.current) setLoading(false);
+      }
+    },
+    [uniqueId]
+  );
+
+  useEffect(() => {
+    cancelledRef.current = false;
+    return () => {
+      cancelledRef.current = true;
+    };
+  }, []);
 
   useEffect(() => {
     if (autoFetch) {
-      fetch();
+      load();
     }
-  }, [autoFetch, fetch]);
+  }, [autoFetch, load]);
 
   // 轮询
   useEffect(() => {
     if (!interval || !autoFetch) return;
-    const timer = setInterval(fetch, interval);
+    const timer = setInterval(() => load(true), interval);
     return () => clearInterval(timer);
-  }, [interval, autoFetch, fetch]);
+  }, [interval, autoFetch, load]);
 
-  return { status, loading, error, refresh: fetch };
+  const refresh = useCallback(() => load(true), [load]);
+
+  return { status, loading, error, refresh };
 }

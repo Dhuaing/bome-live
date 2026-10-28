@@ -2,7 +2,6 @@ import { defineConfig, type UserConfigExport } from '@tarojs/cli';
 import TsconfigPathsPlugin from 'tsconfig-paths-webpack-plugin';
 import devConfig from './dev';
 import prodConfig from './prod';
-import vitePluginImp from 'vite-plugin-imp';
 // https://taro-docs.jd.com/docs/next/config#defineconfig-辅助函数
 export default defineConfig<'webpack5'>(async (merge, { command, mode }) => {
   const baseConfig: UserConfigExport<'webpack5'> = {
@@ -16,10 +15,24 @@ export default defineConfig<'webpack5'>(async (merge, { command, mode }) => {
       828: 1.81 / 2,
     },
     sourceRoot: 'src',
-    // h5 与小程序分开输出：小程序用 dist/，h5 用 dist-h5/（scripts/serve-h5.js 默认读 dist-h5）
-    outputRoot: process.env.TARO_OUTPUT_DIR || (process.env.TARO_ENV === 'h5' ? 'dist-h5' : 'dist'),
+    // h5 与小程序必须分开输出，否则两种构建互相覆盖产物。
+    // 小程序端 project.config.json 的 miniprogramRoot 指向 dist-weapp/。
+    outputRoot:
+      process.env.TARO_OUTPUT_DIR ||
+      (process.env.TARO_ENV === 'h5' ? 'dist-h5' : 'dist-weapp'),
     plugins: ['@tarojs/plugin-html'],
-    defineConstants: {},
+    // 云开发环境 ID / 网关域名在编译期注入。
+    // 必须在这里显式声明：webpack 只替换列出的键，
+    // 未声明的 process.env.X 会原样进入产物，导致浏览器端 process is not defined。
+    defineConstants: {
+      'process.env.TARO_APP_CLOUD_ENV_ID': JSON.stringify(
+        process.env.TCB_ENV_ID || 'bome-app-d6gb6gk0j89b15e5e'
+      ),
+      'process.env.TARO_APP_CLOUD_GATEWAY_HOST': JSON.stringify(
+        process.env.TCB_GATEWAY_HOST ||
+          `${process.env.TCB_ENV_ID || 'bome-app-d6gb6gk0j89b15e5e'}-1488077222.ap-shanghai.app.tcloudbase.com`
+      ),
+    },
     copy: {
       patterns: [],
       options: {},

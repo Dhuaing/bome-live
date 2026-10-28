@@ -24,14 +24,13 @@
 }
 
 .name {
+  flex: 1; // 占满 topRow 剩余空间，避免硬编码 max-width 把长名字截断
+  min-width: 0;
   font-size: $font-size-lg;
   font-weight: $font-weight-semibold;
   color: $color-text-primary;
   margin-right: $spacing-sm;
-  max-width: 240rpx;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  @include text-ellipsis;
 }
 
 .liveInfo {
@@ -102,11 +101,13 @@
   border-radius: $radius-round;
   white-space: nowrap;
   transition: all $transition-base;
+}
 
-  &:active {
-    opacity: 0.85;
-    transform: scale(0.96);
-  }
+// 按压态：H5 用 :active，小程序用 hover-class="pressed"（WXSS 不支持 :active）
+.followBtn:active,
+.followBtn.pressed {
+  opacity: 0.85;
+  transform: scale(0.96);
 }
 
 .followed {

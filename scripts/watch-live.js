@@ -18,6 +18,7 @@ const path = require('path');
 const https = require('https');
 const { spawn } = require('child_process');
 const { readFollows, FILE: FOLLOWS_FILE } = require('./follows-store');
+const { CLOUD_GATEWAY_HOST } = require('./cloud-env');
 
 const ROOT = path.join(__dirname, '..');
 const CONFIG_FILE = path.join(__dirname, 'watch-live.config.json');
@@ -31,7 +32,7 @@ const DEFAULT_CONFIG = {
   nanobotExe: 'python',
   nanobotArgs: ['-m', 'nanobot'],
   nanobotCwd: '',
-  gatewayHost: 'bome-app-d6gb6gk0j89b15e5e-1488077222.ap-shanghai.app.tcloudbase.com',
+  gatewayHost: CLOUD_GATEWAY_HOST,
   intervalMs: 60000
 };
 

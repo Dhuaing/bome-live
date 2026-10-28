@@ -9,6 +9,7 @@ dist-weapp/
 # 本地关注列表（个人数据）与巡检状态
 scripts/follows.json
 scripts/follows.json.tmp
+scripts/follows.json.bak
 scripts/.watch-state.json
 scripts/.watch-state.json.tmp
 

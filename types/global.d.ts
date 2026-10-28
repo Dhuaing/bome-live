@@ -23,5 +23,12 @@ declare namespace NodeJS {
      * @see https://taro-docs.jd.com/docs/next/env-mode-config#特殊环境变量-taro_app_id
      */
     TARO_APP_ID: string
+    /**
+     * 云开发环境 ID（由 config/index.ts 的 defineConstants 编译期注入）
+     * @see src/constants/cloud.ts
+     */
+    TARO_APP_CLOUD_ENV_ID?: string
+    /** 云函数 HTTP 网关域名（同上） */
+    TARO_APP_CLOUD_GATEWAY_HOST?: string
   }
 }

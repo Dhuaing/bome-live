@@ -1,5 +1,5 @@
 import React from 'react';
-import { View, Text, Image, Button, ScrollView } from '@tarojs/components';
+import { View, Text, Image, Button } from '@tarojs/components';
 import Taro, { useDidShow, usePullDownRefresh } from '@tarojs/taro';
 import { platformMap } from '@/constants/platform';
 import type { Streamer } from '@/types/streamer';
@@ -13,7 +13,7 @@ import styles from './index.module.scss';
 const HomePage: React.FC = () => {
   const { isFollowed, toggleFollow } = useStreamerStore();
   // 关注列表 + 实时状态，与订阅页同一套真实数据
-  const { list: followedStreamers, refresh } = useFollowsWithStatus();
+  const { list: followedStreamers, refresh, loading } = useFollowsWithStatus();
 
   // 主打卡片：优先展示正在直播的那位，没有在播的则展示第一位
   const featured: Streamer | undefined =
@@ -49,13 +49,24 @@ const HomePage: React.FC = () => {
     Taro.switchTab({ url: '/pages/subscribe/index' });
   };
 
+  // 加载中：不能直接渲染空态，否则首屏会闪一下"还没有关注的主播"
+  if (loading && !featured) {
+    return (
+      <View className={styles.page}>
+        <View className={styles.section}>
+          <EmptyState text="加载中…" icon="⏳" />
+        </View>
+      </View>
+    );
+  }
+
   if (!featured) {
     return (
-      <ScrollView scrollY className={styles.page}>
+      <View className={styles.page}>
         <View className={styles.section}>
           <EmptyState text="还没有关注的主播，去订阅页输入抖音号添加" icon="🎬" />
         </View>
-      </ScrollView>
+      </View>
     );
   }
 
@@ -65,7 +76,7 @@ const HomePage: React.FC = () => {
     : platform.name;
 
   return (
-    <ScrollView scrollY className={styles.page}>
+    <View className={styles.page}>
       <View className={styles.heroSection}>
         <View
           className={`${styles.heroCard} ${featured.status === 'living' ? styles.heroLiving : styles.heroOffline}`}
@@ -114,10 +125,20 @@ const HomePage: React.FC = () => {
           )}
 
           <View className={styles.heroActions}>
-            <Button className={styles.primaryBtn} onClick={handleEnterRoom}>
+            <Button
+              className={styles.primaryBtn}
+              hoverClass={styles.pressed}
+              hoverStayTime={80}
+              onClick={handleEnterRoom}
+            >
               {featured.status === 'living' ? '进入直播间' : '开播提醒我'}
             </Button>
-            <Button className={styles.secondaryBtn} onClick={handleViewDetail}>
+            <Button
+              className={styles.secondaryBtn}
+              hoverClass={styles.pressed}
+              hoverStayTime={80}
+              onClick={handleViewDetail}
+            >
               详情
             </Button>
           </View>
@@ -133,14 +154,14 @@ const HomePage: React.FC = () => {
         </View>
         {followedStreamers.map((s) => (
           <StreamerCard
-            key={s.id}
+            key={s.uniqueId}
             streamer={s}
             isFollowed={isFollowed(s.uniqueId)}
             onFollow={toggleFollow}
           />
         ))}
       </View>
-    </ScrollView>
+    </View>
   );
 };
 
