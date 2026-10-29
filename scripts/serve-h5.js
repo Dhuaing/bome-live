@@ -18,10 +18,9 @@ const https = require('https');
 const fs = require('fs');
 const path = require('path');
 const { normalizeUniqueId, readFollows, writeFollows } = require('./follows-store');
-const { resolveRoomUrl } = require('./douyin');
+const { buildFollowRecord, isValidAction } = require('./follow-record');
 const { CLOUD_GATEWAY_HOST: GATEWAY_HOST } = require('./cloud-env');
 const { readJsonBody, BodyTooLargeError } = require('./http-body');
-const { sanitizeFollowFields } = require('./sanitize');
 const {
   isTrustedOrigin,
   hasJsonContentType,
@@ -69,20 +68,19 @@ const LOCAL_HANDLERS = {
   async toggleFollow(params) {
     const uniqueId = normalizeUniqueId(params.uniqueId);
     const action = params.action;
-    if (!uniqueId || (action !== 'follow' && action !== 'unfollow')) {
+    if (!uniqueId || !isValidAction(action)) {
       return { code: -1, message: '参数不完整', data: null };
     }
 
     // readFollows 在文件损坏时会抛错（不再静默返回 []），
     // 这样绝不会把损坏当成"空列表"再回写覆盖掉真实数据。
-    let list = readFollows();
-    if (action === 'follow') {
-      list = upsertFollow(list, { uniqueId, params });
-    } else {
-      list = list.filter((f) => f.uniqueId !== uniqueId);
-    }
+    const list = readFollows();
+    const next =
+      action === 'follow'
+        ? upsertFollow(list, uniqueId, params)
+        : list.filter((f) => f.uniqueId !== uniqueId);
 
-    await writeFollows(list);
+    await writeFollows(next);
     return {
       code: 0,
       message: action === 'follow' ? '关注成功' : '已取消关注',
@@ -91,29 +89,19 @@ const LOCAL_HANDLERS = {
   }
 };
 
-/** 新增或更新一条关注记录 */
-function upsertFollow(list, { uniqueId, params }) {
-  const now = Date.now();
-  // 清洗展示字段：限长 + 只接受 http(s) 协议
-  const fields = sanitizeFollowFields(params);
-  const record = {
-    id: uniqueId,
-    uniqueId,
-    name: fields.name || uniqueId,
-    avatar: fields.avatar,
-    roomUrl: resolveRoomUrl(fields.roomUrl, uniqueId),
-    platform: 'douyin',
-    category: '',
-    description: '',
-    status: 'offline',
-    updatedAt: now
-  };
-
+/**
+ * 新增或更新一条关注记录。
+ * 记录构造委托给 follow-record（与云函数、前端共用同一套规则）。
+ */
+function upsertFollow(list, uniqueId, params) {
   const idx = list.findIndex((f) => f.uniqueId === uniqueId);
-  if (idx < 0) return [...list, { ...record, createdAt: now }];
+  const existing = idx >= 0 ? list[idx] : null;
+  const record = buildFollowRecord({ ...params, uniqueId }, existing);
+
+  if (idx < 0) return [...list, record];
 
   const next = [...list];
-  next[idx] = { ...list[idx], ...record };
+  next[idx] = record;
   return next;
 }
 

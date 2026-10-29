@@ -19,7 +19,7 @@ const https = require('https');
 const { spawn } = require('child_process');
 const { readFollows, FILE: FOLLOWS_FILE } = require('./follows-store');
 const { CLOUD_GATEWAY_HOST } = require('./cloud-env');
-const { resolveRoomUrl } = require('./douyin');
+const { resolveRoomUrl } = require('./follow-record');
 const { evaluate, formatMessage } = require('./watch-rules');
 
 const ROOT = path.join(__dirname, '..');

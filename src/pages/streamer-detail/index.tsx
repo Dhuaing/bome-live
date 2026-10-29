@@ -4,7 +4,7 @@ import Taro, { useRouter } from '@tarojs/taro';
 import classnames from 'classnames';
 import { platformMap } from '@/constants/platform';
 import { formatCount, formatDuration } from '@/utils/time';
-import { resolveRoomUrl } from '@/utils/douyin';
+import { resolveRoomUrl } from '@/utils/followRecord';
 import { useStreamerStore } from '@/store/streamer';
 import { useLiveStatus } from '@/hooks/useLiveStatus';
 import EmptyState from '@/components/EmptyState';

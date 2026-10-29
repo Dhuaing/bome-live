@@ -2,7 +2,7 @@ import React, { createContext, useContext, useState, useEffect, useCallback } fr
 import Taro from '@tarojs/taro';
 import { getUserFollows, toggleFollow as requestToggleFollow } from '@/services/streamer';
 import type { FollowTarget, FollowedStreamer } from '@/services/streamer';
-import { resolveRoomUrl, isValidUniqueId } from '@/utils/douyin';
+import { isValidUniqueId, buildFollowRecord } from '@/utils/followRecord';
 
 interface StreamerStore {
   /** 关注的主播完整记录（服务端持久化） */
@@ -59,7 +59,8 @@ export const StreamerProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       const prevFollows = follows;
       const prevIds = followedIds;
 
-      // 乐观更新
+      // 乐观更新：记录结构由 buildFollowRecord 统一构造，
+      // 与 H5 服务端、云函数使用同一套规则
       if (action === 'follow') {
         setFollowedIds([...prevIds, uniqueId]);
         setFollows((prev) =>
@@ -67,17 +68,7 @@ export const StreamerProvider: React.FC<{ children: React.ReactNode }> = ({ chil
             ? prev
             : [
                 ...prev,
-                {
-                  id: uniqueId,
-                  uniqueId,
-                  name: target.name || uniqueId,
-                  avatar: target.avatar || '',
-                  roomUrl: resolveRoomUrl(target.roomUrl, uniqueId),
-                  platform: 'douyin',
-                  category: '',
-                  description: '',
-                  status: 'offline'
-                }
+                buildFollowRecord({ ...target, uniqueId }, null) as FollowedStreamer
               ]
         );
       } else {

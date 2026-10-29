@@ -12,7 +12,7 @@
  */
 const fs = require('fs');
 const path = require('path');
-const { normalizeUniqueId } = require('./douyin');
+const { normalizeUniqueId } = require('./follow-record');
 
 const FILE = path.join(__dirname, 'follows.json');
 const BACKUP = `${FILE}.bak`;

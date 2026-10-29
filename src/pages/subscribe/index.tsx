@@ -5,7 +5,7 @@ import classnames from 'classnames';
 import { useStreamerStore } from '@/store/streamer';
 import { getStreamerStatus } from '@/services/streamer';
 import { useFollowsWithStatus } from '@/hooks/useFollowsWithStatus';
-import { normalizeUniqueId, isValidUniqueId } from '@/utils/douyin';
+import { normalizeUniqueId, isValidUniqueId } from '@/utils/followRecord';
 import StreamerCard from '@/components/StreamerCard';
 import EmptyState from '@/components/EmptyState';
 import styles from './index.module.scss';

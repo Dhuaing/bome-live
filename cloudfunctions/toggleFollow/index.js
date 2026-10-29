@@ -12,12 +12,46 @@ cloud.init({ env: cloud.DYNAMIC_CURRENT_ENV })
 const db = cloud.database()
 const COLLECTION = 'follows'
 
-/** 抖音号允许字母/数字/下划线/点/中划线 */
-const VALID_UNIQUE_ID = /^[\w.-]+$/
-
 /** 兼容 HTTP 网关调用（参数在 event.body / queryStringParameters） */
 const { parseParams } = require('./_shared/parseParams')
-const { sanitizeFollowFields } = require('./_shared/sanitize')
+// 记录构造规则与 H5 端、前端共用同一份生成代码
+const { buildFollowRecord, isValidUniqueId, isValidAction } = require('./_shared/follow-record')
+
+/** 兼容老字段名 streamerId */
+function readUniqueId(params) {
+  return String(params.uniqueId || params.streamerId || '').trim()
+}
+
+/**
+ * 查询该用户是否已关注此主播。
+ *
+ * 必须显式带上 _openid：云函数用的是管理端 SDK（wx-server-sdk），
+ * 它不会自动按当前用户过滤。漏掉这个条件会导致跨用户读写。
+ */
+async function findExisting(coll, openid, uniqueId) {
+  const res = await coll.where({ _openid: openid, uniqueId }).limit(1).get()
+  return (res.data && res.data[0]) || null
+}
+
+/** 关注：新增或更新记录 */
+async function follow(coll, openid, uniqueId, params) {
+  const found = await findExisting(coll, openid, uniqueId)
+  const record = buildFollowRecord({ ...params, uniqueId }, found)
+
+  if (found) {
+    // 更新时只写可变字段，不动 _id / _openid / createdAt
+    const { id, uniqueId: uid, createdAt, ...patch } = record
+    await coll.doc(found._id).update({ data: patch })
+    return
+  }
+  await coll.add({ data: record })
+}
+
+/** 取关：幂等，不存在也算成功 */
+async function unfollow(coll, openid, uniqueId) {
+  const found = await findExisting(coll, openid, uniqueId)
+  if (found) await coll.doc(found._id).remove()
+}
 
 exports.main = async (event) => {
   try {
@@ -27,58 +61,24 @@ exports.main = async (event) => {
     }
 
     const params = parseParams(event, ['uniqueId', 'streamerId'])
-    // 兼容老字段名 streamerId
-    const uniqueId = String(params.uniqueId || params.streamerId || '').trim()
+    const uniqueId = readUniqueId(params)
     const action = params.action
 
-    if (!uniqueId || !VALID_UNIQUE_ID.test(uniqueId)) {
+    if (!isValidUniqueId(uniqueId)) {
       return { code: -1, message: '抖音号不合法', data: null }
     }
-    if (action !== 'follow' && action !== 'unfollow') {
+    if (!isValidAction(action)) {
       return { code: -1, message: '参数不完整', data: null }
     }
 
     const coll = db.collection(COLLECTION)
-    const where = { _openid: OPENID, uniqueId }
-
-    // 先查是否已存在，避免重复关注产生多条记录
-    const existing = await coll.where(where).limit(1).get()
-    const found = existing.data && existing.data[0]
 
     if (action === 'follow') {
-      const now = Date.now()
-      // 清洗展示字段：限长 + 只接受 http(s) 协议
-      const fields = sanitizeFollowFields(params)
-      const name = fields.name || (found && found.name) || uniqueId
-      const avatar = fields.avatar || (found && found.avatar) || ''
-      const roomUrl =
-        fields.roomUrl || (found && found.roomUrl) || `https://live.douyin.com/${uniqueId}`
-
-      if (found) {
-        // 已存在则更新快照信息（昵称/头像可能变了）
-        await coll.doc(found._id).update({ data: { name, avatar, roomUrl, updatedAt: now } })
-      } else {
-        await coll.add({
-          data: {
-            uniqueId,
-            name,
-            avatar,
-            roomUrl,
-            platform: 'douyin',
-            category: '',
-            description: '',
-            createdAt: now,
-            updatedAt: now
-          }
-        })
-      }
+      await follow(coll, OPENID, uniqueId, params)
       return { code: 0, message: '关注成功', data: { followed: true } }
     }
 
-    // unfollow：不存在也算成功（幂等）
-    if (found) {
-      await coll.doc(found._id).remove()
-    }
+    await unfollow(coll, OPENID, uniqueId)
     return { code: 0, message: '已取消关注', data: { followed: false } }
   } catch (err) {
     console.error('[toggleFollow] error:', err)

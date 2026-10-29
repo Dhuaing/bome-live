@@ -143,11 +143,53 @@ npm run test:security     # 9 项检查，全绿才算通过
 > 该网关只代理一个只读查询（`getStreamerStatus`），在「本机自用」前提下可接受；
 > **若要部署到公网或上线小程序，必须先重新评估整套鉴权方案。**
 
+## 共享规则（单一真相）
+
+项目的三个运行环境**无法在运行时共享代码**：
+
+| 环境 | 构建方式 | 限制 |
+|---|---|---|
+| `src/` | Taro/webpack 打包 | 只解析 `src/` 内路径与 `@/` 别名 |
+| `scripts/` | Node CJS 直接运行 | 无法 import TS |
+| `cloudfunctions/` | 微信独立部署 | 只能 require 自己目录内的文件 |
+
+但「关注记录怎么构造」这个规则必须只有一份。做法是**规则单一真相 + 构建时生成**：
+
+```
+shared/follow-rules.json          ← 唯一手改的地方
+        │
+        │ npm run gen:rules
+        ▼
+├─ src/utils/followRecord.ts      前端 TS
+├─ scripts/follow-record.js       Node CJS
+└─ cloudfunctions/_shared/follow-record.js  云函数 CJS
+        │
+        │ npm run sync:cloud（build:weapp 自动执行）
+        ▼
+   cloudfunctions/*/_shared/follow-record.js  各函数副本
+```
+
+**改规则的流程：**
+
+```bash
+# 1. 编辑 shared/follow-rules.json
+# 2. 重新生成
+npm run gen:rules
+# 3. 确认三份生成物一致
+npm test
+# 4. 提交（含生成物）
+```
+
+生成物带「自动生成，请勿手改」头。`npm run check:rules` 会检测是否有人手改或忘记重新生成，可接入 CI。
+
+`scripts/follow-record.consistency.test.js` 逐项比对三份实现的行为，任何分叉都会让测试失败。
+
 ## 质量门
 
 ```bash
-npx tsc --noEmit    # 应为 0 错误
-npm test            # 14 个纯函数单测
+npx tsc --noEmit       # 应为 0 错误
+npm test               # 20 个单测（含三份实现一致性校验）
+npm run check:rules    # 生成物与规则源是否同步
 npm run test:security  # STRIDE 安全回归（需服务已启动）
-npx eslint src      # 建议接入 CI
+npx eslint src         # 建议接入 CI
 ```
