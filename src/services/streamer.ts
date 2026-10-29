@@ -1,58 +1,82 @@
 import { callFunction } from './cloud';
-import type { Streamer } from '@/types/streamer';
+import { RPC } from './rpc';
+import type {
+  FollowRepository,
+  FollowListResult,
+  FollowActionResult,
+  LiveStatusProvider
+} from './ports';
+import type { LiveStatusResult, FollowTarget } from './types';
 
-export interface LiveStatusResult {
-  streamerId: string;
-  status: 'living' | 'offline';
-  roomTitle: string;
-  viewerCount: number;
-  liveStartTime: number;
-  source: string;
-  // 云函数 SSR 方案返回的真实字段
-  nickname?: string;
-  avatar?: string;
-  roomUrl?: string;
-  roomCover?: string;
-  uniqueId?: string;
-  roomId?: string;
-  likeCount?: number;
+// 统一从 services/types 转出，调用方仍可 `from '@/services/streamer'` 取类型
+export type { LiveStatusResult, FollowedStreamer, FollowTarget } from './types';
+export type { FollowRepository, FollowListResult, FollowActionResult, LiveStatusProvider } from './ports';
+
+/**
+ * 把后端返回归一化成领域对象。
+ *
+ * 后端换实现（云函数 → REST → 其他）时，只改这里，
+ * 业务代码拿到的结构始终一致。
+ */
+function toFollowList(raw: any): FollowListResult {
+  const streamers = Array.isArray(raw?.streamers) ? raw.streamers : [];
+  const followedIds = Array.isArray(raw?.followedIds)
+    ? raw.followedIds
+    : streamers.map((s: any) => s.uniqueId).filter(Boolean);
+
+  return { followedIds, streamers };
 }
 
-/** 关注列表里的一条记录（服务端持久化，巡检脚本直接消费） */
-export interface FollowedStreamer extends Streamer {
-  uniqueId: string;
-  createdAt?: number;
-  updatedAt?: number;
-}
-
-/** 关注时携带的主播快照（昵称头像来自 getStreamerStatus 的真实结果） */
-export interface FollowTarget {
-  uniqueId?: string;
-  name?: string;
-  avatar?: string;
-  roomUrl?: string;
+function toFollowResult(raw: any): FollowActionResult {
+  return { followed: raw?.followed === true };
 }
 
 /**
- * 按抖音号查询直播状态
+ * 云函数实现：H5 走 /api 网关，小程序走 Taro.cloud。
+ *
+ * 传输层差异由 services/cloud.ts 吸收，这里只关心「调哪个方法、怎么归一化」。
  */
-export async function getStreamerStatus(params: { uniqueId?: string }): Promise<LiveStatusResult> {
-  return callFunction<LiveStatusResult>('getStreamerStatus', params);
+export const cloudFollowRepository: FollowRepository = {
+  async list() {
+    return toFollowList(await callFunction(RPC.getUserFollows, {}));
+  },
+
+  async follow(target: FollowTarget) {
+    return toFollowResult(await callFunction(RPC.toggleFollow, { ...target, action: 'follow' }));
+  },
+
+  async unfollow(uniqueId: string) {
+    return toFollowResult(
+      await callFunction(RPC.toggleFollow, { uniqueId, action: 'unfollow' })
+    );
+  }
+};
+
+/** 云函数实现：直播状态查询 */
+export const cloudLiveStatusProvider: LiveStatusProvider = {
+  async query(uniqueId: string) {
+    return callFunction<LiveStatusResult>(RPC.getStreamerStatus, { uniqueId });
+  }
+};
+
+// ── 旧函数式导出（保留以平滑迁移，新代码请用上面的 repository）──
+
+/** @deprecated 用 cloudLiveStatusProvider.query */
+export async function getStreamerStatus(params: {
+  uniqueId?: string;
+}): Promise<LiveStatusResult> {
+  return callFunction<LiveStatusResult>(RPC.getStreamerStatus, params);
 }
 
-/**
- * 关注/取关主播
- */
+/** @deprecated 用 cloudFollowRepository.follow / unfollow */
 export async function toggleFollow(
   target: FollowTarget,
   action: 'follow' | 'unfollow'
-): Promise<{ followed: boolean }> {
-  return callFunction<{ followed: boolean }>('toggleFollow', { ...target, action });
+): Promise<FollowActionResult> {
+  return toFollowResult(await callFunction(RPC.toggleFollow, { ...target, action }));
 }
 
-/**
- * 获取关注列表（巡检脚本与网页共用同一份数据）
- */
-export async function getUserFollows(): Promise<{ followedIds: string[]; streamers: FollowedStreamer[] }> {
-  return callFunction<{ followedIds: string[]; streamers: FollowedStreamer[] }>('getUserFollows', {});
+/** @deprecated 用 cloudFollowRepository.list */
+export async function getUserFollows(): Promise<FollowListResult> {
+  return toFollowList(await callFunction(RPC.getUserFollows, {}));
 }

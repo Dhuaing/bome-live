@@ -184,11 +184,45 @@ npm test
 
 `scripts/follow-record.consistency.test.js` 逐项比对三份实现的行为，任何分叉都会让测试失败。
 
+## 扩展接缝（自用 → 开源）
+
+当前按「单人自用」运行，但数据层预留了可替换的接缝。详见 [docs/扩展接缝设计.md](docs/扩展接缝设计.md)。
+
+```
+业务代码（store / hooks / pages）
+        │ 只依赖接口
+        ▼
+src/services/ports.ts          FollowRepository / LiveStatusProvider / IdentityProvider
+        │
+        ▼
+src/services/streamer.ts       cloudFollowRepository / cloudLiveStatusProvider（当前实现）
+        │
+        ▼
+src/services/cloud.ts          传输层（H5: fetch / 小程序: Taro.cloud）
+```
+
+**换数据后端的成本**：新增一个实现文件，业务代码不动。
+
+已有的实现：
+
+| 实现 | 用途 |
+|---|---|
+| `cloudFollowRepository` | 当前：H5 走 `/api`，小程序走 `Taro.cloud` |
+| `createMemoryFollowRepository` | 测试用，也是「如何写一个新实现」的样板 |
+
+`scripts/ports.contract.test.js` 验证任意实现都能满足同一套契约，并遵循相同的字段清洗规则。
+
+**已做的三处解耦**：
+
+1. **契约独立** —— `ports.ts` 只有 interface，业务代码不 import 具体实现
+2. **RPC 名收敛** —— `services/rpc.ts` 集中方法名，换 REST 只改一处映射
+3. **返回归一化** —— `toFollowList()` / `toFollowResult()` 吸收后端结构差异
+
 ## 质量门
 
 ```bash
 npx tsc --noEmit       # 应为 0 错误
-npm test               # 20 个单测（含三份实现一致性校验）
+npm test               # 22 个单测（规则一致性 + 接口契约）
 npm run check:rules    # 生成物与规则源是否同步
 npm run test:security  # STRIDE 安全回归（需服务已启动）
 npx eslint src         # 建议接入 CI

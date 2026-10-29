@@ -1,6 +1,6 @@
 import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
 import Taro from '@tarojs/taro';
-import { getUserFollows, toggleFollow as requestToggleFollow } from '@/services/streamer';
+import { cloudFollowRepository } from '@/services/streamer';
 import type { FollowTarget, FollowedStreamer } from '@/services/streamer';
 import { isValidUniqueId, buildFollowRecord } from '@/utils/followRecord';
 
@@ -26,10 +26,10 @@ export const StreamerProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   const refreshFollows = useCallback(async () => {
     setLoading(true);
     try {
-      // H5 由本地 serve-h5 提供，微信端走云函数；两端同一套契约
-      const res = await getUserFollows();
-      setFollows(res.streamers || []);
-      setFollowedIds(res.followedIds || []);
+      // 通过 FollowRepository 接口访问，不直接依赖云函数
+      const res = await cloudFollowRepository.list();
+      setFollows(res.streamers);
+      setFollowedIds(res.followedIds);
     } catch (e: any) {
       console.error('[StreamerStore] refreshFollows failed:', e);
       Taro.showToast({ title: e?.message || '获取关注列表失败', icon: 'none' });
@@ -77,7 +77,12 @@ export const StreamerProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       }
 
       try {
-        await requestToggleFollow(target, action);
+        // 通过 FollowRepository 接口，区分 follow / unfollow 两个动作
+        if (action === 'follow') {
+          await cloudFollowRepository.follow(target);
+        } else {
+          await cloudFollowRepository.unfollow(uniqueId);
+        }
       } catch (e: any) {
         console.error('[StreamerStore] toggleFollow failed:', e);
         // 回滚

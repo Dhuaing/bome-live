@@ -1,5 +1,5 @@
-import { getStreamerStatus } from '@/services/streamer';
-import type { LiveStatusResult } from '@/services/streamer';
+import { cloudLiveStatusProvider } from '@/services/streamer';
+import type { LiveStatusResult } from '@/services/types';
 
 /**
  * 直播状态查询的共享缓存层。
@@ -42,7 +42,7 @@ export function fetchLiveStatus(uniqueId: string): Promise<LiveStatusResult> {
   const pending = inflight.get(uniqueId);
   if (pending) return pending;
 
-  const task = getStreamerStatus({ uniqueId })
+  const task = cloudLiveStatusProvider.query(uniqueId)
     .then((result) => {
       cache.set(uniqueId, { result, at: Date.now() });
       return result;
