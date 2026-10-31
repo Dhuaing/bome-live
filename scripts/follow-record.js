@@ -40,6 +40,7 @@ const RECORD_DEFAULTS = {
 /** 去掉控制字符并截断 */
 function cleanText(value, maxLen) {
   return String(value == null ? '' : value)
+    // eslint-disable-next-line no-control-regex -- 本函数的职责就是清除控制字符
     .replace(/[\u0000-\u001F\u007F]/g, '')
     .trim()
     .slice(0, maxLen);
