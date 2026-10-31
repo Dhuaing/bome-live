@@ -32,6 +32,9 @@ export default defineConfig<'webpack5'>(async (merge, { command, mode }) => {
         process.env.TCB_GATEWAY_HOST ||
           `${process.env.TCB_ENV_ID || 'bome-app-d6gb6gk0j89b15e5e'}-1488077222.ap-shanghai.app.tcloudbase.com`
       ),
+      // 订阅消息模板 ID（见 docs/小程序注册与云开发迁移指引.md 第 7 步）
+      // 留空表示未配置：前端据此隐藏「开启提醒」入口，不假装可用
+      'process.env.TARO_APP_SUBS_TEMPLATE_ID': JSON.stringify(process.env.SUBS_TEMPLATE_ID || ''),
     },
     copy: {
       patterns: [],

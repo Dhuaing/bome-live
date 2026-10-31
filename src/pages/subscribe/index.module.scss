@@ -41,6 +41,29 @@
   margin-top: 4rpx;
 }
 
+.notifyAction {
+  flex-shrink: 0;
+  height: $button-height-sm;
+  padding: 0 $spacing-lg;
+  border-radius: $radius-button;
+  background: $color-primary;
+  color: $color-text-white;
+  font-size: $font-size-sm;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+// 按压态：H5 用 :active，小程序用 hover-class="pressed"
+.notifyAction:active,
+.notifyAction.pressed {
+  opacity: 0.85;
+}
+
+.notifyActionDisabled {
+  opacity: 0.6;
+}
+
 .addBar {
   display: flex;
   align-items: center;

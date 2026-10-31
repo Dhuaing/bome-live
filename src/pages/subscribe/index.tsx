@@ -6,6 +6,8 @@ import { useStreamerStore } from '@/store/streamer';
 import { getStreamerStatus } from '@/services/streamer';
 import { useFollowsWithStatus } from '@/hooks/useFollowsWithStatus';
 import { normalizeUniqueId, isValidUniqueId } from '@/utils/followRecord';
+import { requestLiveNotifyPermission } from '@/services/subscribeNotify';
+import { SUBS_TEMPLATE_ID } from '@/constants/notify';
 import StreamerCard from '@/components/StreamerCard';
 import EmptyState from '@/components/EmptyState';
 import styles from './index.module.scss';
@@ -14,10 +16,14 @@ const SubscribePage: React.FC = () => {
   const { isFollowed, toggleFollow } = useStreamerStore();
   const [input, setInput] = useState('');
   const [adding, setAdding] = useState(false);
+  const [notifyBusy, setNotifyBusy] = useState(false);
   // 关注列表（服务端持久化）+ 实时状态，与首页同一套逻辑
   const { list, setStatus, loading } = useFollowsWithStatus();
 
   const livingCount = list.filter((s) => s.status === 'living').length;
+
+  // 订阅消息能力只有微信端有，且模板 ID 已配置才展示入口
+  const canNotify = process.env.TARO_ENV === 'weapp' && SUBS_TEMPLATE_ID !== '';
 
   /** 校验输入，返回可用的抖音号；不合法时给出提示并返回空串 */
   const validateInput = (raw: string): string => {
@@ -57,6 +63,17 @@ const SubscribePage: React.FC = () => {
     }
   };
 
+  /** 开启订阅消息：一次「允许」攒一条推送额度，云端巡检开播时消费 */
+  const handleEnableNotify = async () => {
+    if (notifyBusy) return;
+    setNotifyBusy(true);
+    try {
+      await requestLiveNotifyPermission();
+    } finally {
+      setNotifyBusy(false);
+    }
+  };
+
   return (
     <View className={styles.page}>
       <View className={styles.notifyBar}>
@@ -64,9 +81,19 @@ const SubscribePage: React.FC = () => {
           <Text className={styles.notifyIcon}>🔔</Text>
           <View>
             <Text className={styles.notifyText}>开播提醒</Text>
-            <Text className={styles.notifySub}>本机每分钟巡检一次，开播即推送微信</Text>
+            <Text className={styles.notifySub}>云端每分钟巡检，开播推送微信</Text>
           </View>
         </View>
+        {canNotify && (
+          <View
+            className={classnames(styles.notifyAction, notifyBusy && styles.notifyActionDisabled)}
+            hoverClass={styles.pressed}
+            hoverStayTime={80}
+            onClick={handleEnableNotify}
+          >
+            {notifyBusy ? '…' : '开启'}
+          </View>
+        )}
       </View>
 
       <View className={styles.addBar}>
