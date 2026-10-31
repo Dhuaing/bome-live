@@ -6,7 +6,7 @@
 
 - 输入抖音号（或粘贴直播间地址）关注主播
 - 查看已关注主播的实时开播状态、在线人数、开播时长
-- 开播时通过本机巡检脚本推送微信提醒
+- 开播时自动推送微信提醒：云端定时巡检为主体（关机也提醒），本机脚本备用
 - H5 与小程序各自独立存储，互不影响
 
 ## 技术栈
@@ -45,7 +45,8 @@
 ├─ cloudfunctions/                微信云函数
 │  ├─ getStreamerStatus/          抓抖音 SSR 查询开播状态（带 25s 缓存）
 │  ├─ getUserFollows/             读云数据库 follows 集合（按 openid 隔离）
-│  └─ toggleFollow/               写云数据库 follows 集合
+│  ├─ toggleFollow/               写云数据库 follows 集合
+│  └─ watchLive/                  定时巡检 + 订阅消息推送 + 故障告警（见 docs/开播提醒云化方案.md）
 ├─ scripts/                       H5 本地服务与巡检
 │  ├─ serve-h5.js                 H5 静态服务 + /api 同源代理 + 本地关注接口
 │  ├─ follows-store.js            关注列表读写（H5 端唯一真源）
@@ -105,6 +106,12 @@ node scripts/watch-live.js --reset        # 清空巡检状态
 - 前端：`src/constants/cloud.ts`，值由 `config/index.ts` 的 `defineConstants` 编译期注入
 - Node 脚本：`scripts/cloud-env.js`
 
+订阅消息模板 ID 走同一机制：
+
+```bash
+SUBS_TEMPLATE_ID=your-tmplId npm run build:weapp   # 小程序端「开启提醒」入口由它点亮（留空则隐藏）
+```
+
 ```bash
 TCB_ENV_ID=your-env-id npm run build:h5
 ```
@@ -116,7 +123,10 @@ TCB_ENV_ID=your-env-id npm run build:h5
 
 - **数据源单一**：完全依赖抓取抖音 SSR 页面。抖音改版会导致查询失效，
   届时需调整 `cloudfunctions/getStreamerStatus/index.js` 里的 `extractEscapedObject` 解析逻辑。
-- **提醒依赖本机**：`watch-live.js` 必须常驻运行，电脑关机期间不会巡检。
+  连续失败 ≥3 轮时云端会主动推送故障告警（需用户攒过订阅额度）。
+- **提醒额度依赖授权**：个人小程序只有一次性订阅消息，
+  用户每次在小程序里点「开启」攒一条推送额度，没攒过额度收不到。
+- **两链路勿同开**：云端 watchLive 与本机 watch-live.js 状态互不同步，同开会对同一场直播重复推送。
 - **H5 无鉴权**：`serve-h5.js` 默认只监听 `127.0.0.1`，未做身份认证，不要直接暴露到公网。
 
 ## 安全说明
