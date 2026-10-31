@@ -1,6 +1,11 @@
 /**
  * 开播巡检的判定逻辑（纯函数，无副作用）。
  *
+ * 共享源维护在本文件（cloudfunctions/_shared/watch-rules.js）：
+ * - 云函数 watchLive 经 sync-cloud-shared.js 同步副本
+ * - 本机脚本 scripts/watch-live.js 跨目录 require
+ * 单一来源，不允许出现第二份手写副本。
+ *
  * 从 watch-live.js 的 runRound 里抽出，使「该不该推送」这件事
  * 可以独立推理和测试，不与网络请求、文件读写混在一起。
  */
@@ -56,7 +61,7 @@ function evaluate(prev, info) {
   return { next, notify, current };
 }
 
-/** 组装推送文案 */
+/** 组装推送文案（本机 nanobot 备用链路用的文本格式） */
 function formatMessage(follow, info, fallbackRoomUrl) {
   const name = info.nickname || follow.name || follow.uniqueId;
   const lines = [`🔴 ${name} 开播了`];

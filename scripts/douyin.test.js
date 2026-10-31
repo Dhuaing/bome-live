@@ -8,7 +8,7 @@ const { test } = require('node:test');
 const assert = require('node:assert');
 
 const { normalizeUniqueId, isValidUniqueId, buildRoomUrl, resolveRoomUrl } = require('./follow-record');
-const { evaluate, formatMessage } = require('./watch-rules');
+const { evaluate, formatMessage } = require('../cloudfunctions/_shared/watch-rules');
 
 test('normalizeUniqueId：裸抖音号原样返回', () => {
   assert.strictEqual(normalizeUniqueId('54681081079'), '54681081079');

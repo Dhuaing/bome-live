@@ -20,7 +20,7 @@ const { spawn } = require('child_process');
 const { readFollows, FILE: FOLLOWS_FILE } = require('./follows-store');
 const { CLOUD_GATEWAY_HOST } = require('./cloud-env');
 const { resolveRoomUrl } = require('./follow-record');
-const { evaluate, formatMessage } = require('./watch-rules');
+const { evaluate, formatMessage } = require('../cloudfunctions/_shared/watch-rules');
 
 const ROOT = path.join(__dirname, '..');
 const CONFIG_FILE = path.join(__dirname, 'watch-live.config.json');
