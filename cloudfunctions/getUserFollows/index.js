@@ -11,11 +11,15 @@ cloud.init({ env: cloud.DYNAMIC_CURRENT_ENV })
 const db = cloud.database()
 const COLLECTION = 'follows'
 
+// 新环境兜底：集合缺失时自建，部署即可用
+const { ensureCollection } = require('./_shared/ensure-collection')
+
 /** 云开发单次查询上限 100 条，超出需分页 */
 const PAGE_SIZE = 100
 
 /** 拉取当前用户的全部关注记录（自动翻页） */
 async function listAllFollows(openid) {
+  await ensureCollection(db, COLLECTION)
   const coll = db.collection(COLLECTION)
   const all = []
 

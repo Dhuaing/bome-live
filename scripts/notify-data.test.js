@@ -32,14 +32,16 @@ test('buildSubsData：按 keys 映射生成，加 { value } 包装', () => {
     name: 'thing1',
     roomTitle: 'thing2',
     viewerCount: 'number3',
-    liveStartTime: 'time4'
+    liveStartTime: 'time4',
+    note: 'thing5'
   };
   const data = buildSubsData(INFO, keys);
   assert.deepStrictEqual(data, {
     thing1: { value: '冻腰' },
     thing2: { value: '晚间冲分' },
     number3: { value: '12345' },
-    time4: { value: '2026-10-31 20:31' }
+    time4: { value: '2026-10-31 20:31' },
+    thing5: { value: '关注的主播开播啦，点进来看' }
   });
 });
 
@@ -53,9 +55,14 @@ test('buildSubsData：空值字段不出现在 data（模板可选字段留空�
   assert.deepStrictEqual(data, { thing1: { value: '冻腰' } });
 });
 
-test('buildSubsData：超长截断到 32 字符（订阅消息字段上限）', () => {
+test('buildSubsData：超长截断（thing 上限 20 字）', () => {
   const data = buildSubsData({ ...INFO, nickname: '字'.repeat(50) }, { name: 'thing1' });
-  assert.strictEqual(data.thing1.value.length, 32);
+  assert.strictEqual(data.thing1.value.length, 20);
+});
+
+test('buildSubsData：time 字段保留完整时间格式（不按 thing 截断）', () => {
+  const data = buildSubsData(INFO, { liveStartTime: 'time3' });
+  assert.strictEqual(data.time3.value, '2026-10-31 20:31');
 });
 
 test('buildSubsData：keys 为空/未配置时返回空对象（仅巡检不推送）', () => {
@@ -65,7 +72,7 @@ test('buildSubsData：keys 为空/未配置时返回空对象（仅巡检不推�
 
 test('NOTIFY_SUPPLY 只声明已实现的字段，防键名笔误静默丢弃', () => {
   assert.deepStrictEqual(Object.keys(NOTIFY_SUPPLY).sort(), [
-    'liveStartTime', 'name', 'roomTitle', 'viewerCount'
+    'liveStartTime', 'name', 'note', 'roomTitle', 'viewerCount'
   ]);
 });
 

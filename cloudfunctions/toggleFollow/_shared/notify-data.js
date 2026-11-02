@@ -28,7 +28,9 @@ const NOTIFY_SUPPLY = {
   name: (info) => info.nickname || info.uniqueId || '',
   roomTitle: (info) => info.roomTitle || info.nickname || '',
   viewerCount: (info) => (info.viewerCount > 0 ? String(info.viewerCount) : ''),
-  liveStartTime: (info) => formatTime(info.liveStartTime)
+  liveStartTime: (info) => formatTime(info.liveStartTime),
+  /** 备注字段：模板若选了「备注」关键词则必填，给一句固定引导语 */
+  note: () => '关注的主播开播啦，点进来看'
 };
 
 /** 故障告警的取值来源 */
@@ -63,10 +65,19 @@ function buildData(supply, input, keys) {
     if (!pick || key === undefined || key === null || key === '') continue;
     const value = String(pick(input) == null ? '' : pick(input)).trim();
     if (!value) continue;
-    // 订阅消息的单字段有长度上限（thing 20 汉字 / number 32 等），超长截断
-    data[key] = { value: value.slice(0, 32) };
+    // 订阅消息的单字段上限按关键词规则不同：thing 20 字以内（中英混排按字符计），
+    // name 10 字，number/character_string 32 字符，time 无需处理。
+    data[key] = { value: value.slice(0, valueLimit(key)) };
   }
   return data;
+}
+
+/** 按模板字段名前缀取单字段可下发字符数上限 */
+function valueLimit(key) {
+  const k = String(key);
+  if (k.startsWith('thing')) return 20;
+  if (k.startsWith('name')) return 10;
+  return 32;
 }
 
 module.exports = { formatTime, buildSubsData, buildAlertData, NOTIFY_SUPPLY, ALERT_SUPPLY };

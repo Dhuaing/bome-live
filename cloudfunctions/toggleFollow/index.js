@@ -16,6 +16,8 @@ const COLLECTION = 'follows'
 const { parseParams } = require('./_shared/parseParams')
 // 记录构造规则与 H5 端、前端共用同一份生成代码
 const { buildFollowRecord, isValidUniqueId, isValidAction } = require('./_shared/follow-record')
+// 新环境兜底：集合缺失时自建，部署即可用
+const { ensureCollection } = require('./_shared/ensure-collection')
 
 /** 兼容老字段名 streamerId */
 function readUniqueId(params) {
@@ -71,6 +73,7 @@ exports.main = async (event) => {
       return { code: -1, message: '参数不完整', data: null }
     }
 
+    await ensureCollection(db, COLLECTION)
     const coll = db.collection(COLLECTION)
 
     if (action === 'follow') {

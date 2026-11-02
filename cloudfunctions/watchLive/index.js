@@ -27,6 +27,9 @@ const FOLLOW_COLLECTION = 'follows'
 const STATE_COLLECTION = 'watchState'
 const PAGE_SIZE = 100
 
+// 新环境兜底：集合缺失时自建（管理端 SDK），部署即可用
+const { ensureCollection } = require('./_shared/ensure-collection')
+
 /** 连续失败多少轮后发一次故障告警 */
 const FAIL_ALERT_THRESHOLD = 3
 /** 告警冷却：两次故障告警之间至少间隔的时间 */
@@ -87,10 +90,22 @@ async function getStateDoc(docId) {
 /** 幂等写一条 watchState 文档 */
 async function putStateDoc(docId, patch) {
   const coll = db.collection(STATE_COLLECTION)
+  // 注意：云开发 doc().update() 对不存在的文档是「静默成功」的空操作（不报错也不创建），
+  // 不能靠「update 失败再 add」兜底新建，必须先读后写。
   try {
-    await coll.doc(docId).update({ data: patch })
+    const got = await coll.doc(docId).get()
+    if (got && got.data && Object.keys(got.data).length) {
+      await coll.doc(docId).update({ data: patch })
+      return
+    }
   } catch (e) {
-    await coll.add({ data: { _id: docId, ...patch } })
+    // 不存在（get 报错）→ 走 add 新建
+  }
+  try {
+    await coll.add({ data: Object.assign({ _id: docId }, patch) })
+  } catch (e) {
+    // 并发首写竞态：可能已被同时创建，改走 update
+    await coll.doc(docId).update({ data: patch })
   }
 }
 
@@ -246,6 +261,10 @@ async function handleStreamSuccess(uniqueId, subscribers, info, config) {
 exports.main = async () => {
   const config = loadWatchConfig()
   try {
+    // 集合兜底：follows / watchState 不存在则自建（首次部署后的第一轮会跑这里）
+    await ensureCollection(db, FOLLOW_COLLECTION)
+    await ensureCollection(db, STATE_COLLECTION)
+
     const follows = await listAllFollows()
     if (follows.length === 0) {
       console.log('[watchLive] 关注列表为空，本轮跳过')
