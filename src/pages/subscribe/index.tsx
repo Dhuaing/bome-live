@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { View, Text, Input } from '@tarojs/components';
 import Taro from '@tarojs/taro';
 import classnames from 'classnames';
@@ -24,6 +24,17 @@ const SubscribePage: React.FC = () => {
 
   // 订阅消息能力只有微信端有，且模板 ID 已配置才展示入口
   const canNotify = process.env.TARO_ENV === 'weapp' && SUBS_TEMPLATE_ID !== '';
+
+  // 打开页面自动补攒一条额度（静默，不出提示）：
+  // 勾过「总是允许」的用户每次进来无感 +1；未勾选的用户微信会忽略无手势调用。
+  // 手动点「开启」仍是主要入口，这里只是兜底增厚额度池。
+  useEffect(() => {
+    if (canNotify) {
+      requestLiveNotifyPermission({ silent: true });
+    }
+    // 仅页面首次挂载（tabBar 页面只 mount 一次）时触发
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   /** 校验输入，返回可用的抖音号；不合法时给出提示并返回空串 */
   const validateInput = (raw: string): string => {
