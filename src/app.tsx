@@ -1,4 +1,3 @@
-import { useEffect } from 'react';
 import type { PropsWithChildren } from 'react';
 import Taro from '@tarojs/taro';
 import { StreamerProvider } from '@/store/streamer';
@@ -7,18 +6,19 @@ import { CLOUD_ENV_ID } from '@/constants/cloud';
 import './app.scss';
 
 function App({ children }: PropsWithChildren) {
-  useEffect(() => {
-    // 仅微信小程序初始化云开发。H5 端没有 Taro.cloud，不初始化。
-    if (process.env.TARO_ENV === 'weapp') {
-      try {
-        Taro.cloud.init({ env: CLOUD_ENV_ID, traceUser: true });
-      } catch (e) {
-        console.error('[App] cloud init failed:', e);
-      }
-    }
-  }, []);
-
+  // 云开发初始化已上移到模块加载期（见下方顶层代码）——
+  // 若写在这里的 useEffect，React 的子组件 effect 会先执行，
+  // StreamerStore 首拉会抢在 init 前跑，关注列表首轮必然空白。
   return <StreamerProvider>{children}</StreamerProvider>;
+}
+
+// 模块加载期同步初始化云开发（wx.cloud.init 幂等，早于任何组件 effect）
+if (process.env.TARO_ENV === 'weapp') {
+  try {
+    Taro.cloud.init({ env: CLOUD_ENV_ID, traceUser: true });
+  } catch (e) {
+    console.error('[App] cloud init failed:', e);
+  }
 }
 
 export default App;
