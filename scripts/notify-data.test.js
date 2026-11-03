@@ -27,6 +27,15 @@ test('formatTime：标准输出、无效值空串', () => {
   assert.strictEqual(formatTime(NaN), '');
 });
 
+test('formatTime：固定按东八区渲染，不随运行环境时区漂移（SCF 容器 UTC 踩坑）', () => {
+  // 北京时间 2026-11-02 14:59:00 = UTC 06:59（云函数容器曾错误显示成 06:59）
+  const beijingTs = Date.parse('2026-11-02T14:59:00+08:00');
+  assert.strictEqual(formatTime(beijingTs), '2026-11-02 14:59');
+  // UTC 23:59 应进位到东八区次日 07:59，跨日不穿帮
+  const utcLateTs = Date.parse('2026-11-02T23:59:00Z');
+  assert.strictEqual(formatTime(utcLateTs), '2026-11-03 07:59');
+});
+
 test('buildSubsData：按 keys 映射生成，加 { value } 包装', () => {
   const keys = {
     name: 'thing1',

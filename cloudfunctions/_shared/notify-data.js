@@ -12,11 +12,13 @@
 function formatTime(ts) {
   const n = Number(ts);
   if (!Number.isFinite(n) || n <= 0) return '';
-  const d = new Date(n);
+  // 显式按东八区渲染：云函数容器是 UTC，若用本地时区方法会把开播时间掐快 8 小时
+  // （踩过：订阅消息显示 06:59，实际北京时间 14:59）。
+  const d = new Date(n + 8 * 60 * 60 * 1000);
   const pad = (x) => String(x).padStart(2, '0');
   return (
-    `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ` +
-    `${pad(d.getHours())}:${pad(d.getMinutes())}`
+    `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}-${pad(d.getUTCDate())} ` +
+    `${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}`
   );
 }
 
