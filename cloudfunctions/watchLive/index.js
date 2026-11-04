@@ -324,13 +324,28 @@ exports.main = async () => {
       return { code: 0, message: 'empty', pushed: 0 }
     }
 
-    // 同一主播多个用户关注：查询一次、状态各判各的
+    // 同一主播多个用户关注：查询一次、状态各判各的。
+    // 无主记录（_openid 缺失，坑 #9 同类）跳过——不生成 undefined__* 状态档，
+    // 但计数上报（meta__orphans），系统自己把坏数据点亮而不是埋着
+    const orphans = []
     const byStreamer = new Map()
     for (const f of follows) {
       const id = f && f.uniqueId
       if (!id) continue
+      if (!f._openid) {
+        orphans.push(id)
+        continue
+      }
       if (!byStreamer.has(id)) byStreamer.set(id, [])
       byStreamer.get(id).push(f._openid)
+    }
+    if (orphans.length > 0) {
+      console.error(`[watchLive] 发现 ${orphans.length} 条无主关注（_openid 缺失，跳过巡检订阅）: ${orphans.join(', ')}`)
+      await putStateDoc('meta__orphans', {
+        count: orphans.length,
+        uniqueIds: orphans,
+        lastSeenAt: Date.now()
+      })
     }
 
     let pushed = 0
@@ -370,11 +385,13 @@ exports.main = async () => {
       pushed,
       failedStreams,
       livingStreams,
+      // 无主关注自检（坑 #9 同类）：>0 时需要人工介入重绑/清理
+      orphans: orphans.length,
       mode,
       nextCooldownMinutes: cooldownMinutes
     })
 
-    return { code: 0, message: 'success', pushed, mode, nextCooldownMinutes: cooldownMinutes }
+    return { code: 0, message: 'success', pushed, mode, nextCooldownMinutes: cooldownMinutes, orphans: orphans.length }
   } catch (err) {
     console.error('[watchLive] 本轮异常:', err)
     // 定时触发场景下抛错会记录在云函数日志里，可被开发者工具看到
