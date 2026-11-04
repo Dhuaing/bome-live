@@ -1,5 +1,6 @@
 import Taro from '@tarojs/taro';
 import { SUBS_TEMPLATE_ID } from '@/constants/notify';
+import { earnQuota } from './notifyQuota';
 
 export type NotifyPermissionResult = 'accepted' | 'rejected' | 'unavailable';
 
@@ -52,6 +53,8 @@ export async function requestLiveNotifyPermission(
     const accepted =
       res[SUBS_TEMPLATE_ID] === 'accept' && (res.errMsg || 'ok').includes('ok');
     if (accepted) {
+      // 平台侧额度 +1 已发生，把它记进自建账本（显示层宁虚低不虚高）
+      await earnQuota();
       show('已开启开播提醒', 'success');
       return 'accepted';
     }

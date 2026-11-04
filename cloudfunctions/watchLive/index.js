@@ -23,9 +23,12 @@ const db = cloud.database()
 const { evaluate } = require('./_shared/watch-rules')
 const { buildSubsData, buildAlertData } = require('./_shared/notify-data')
 const { decideCooldownMinutes } = require('./_shared/pacing')
+const { commitEvent } = require('./_shared/quota-ledger')
 
 const FOLLOW_COLLECTION = 'follows'
 const STATE_COLLECTION = 'watchState'
+/** 订阅额度账本集合（docId = openid，一人一档） */
+const QUOTA_COLLECTION = 'subsQuota'
 const PAGE_SIZE = 100
 // 自监控元数据文档（与用户状态同集合，docId 加 meta 前缀区分）：
 // - PACING：下一轮是否跳过 + 每轮必写（哪怕跳轮），是定时器存活心跳
@@ -171,6 +174,16 @@ async function sendSubs(openid, templateId, page, data, miniprogramState) {
   }
 }
 
+/** 订阅额度记账：推送成功扣 1 条（43101 表示平台侧已无额度 → 账本归零校准） */
+async function recordQuotaEvent(openid, type) {
+  try {
+    await commitEvent(db, QUOTA_COLLECTION, openid, { type })
+  } catch (e) {
+    // 账本失败不影响推送主链路；显示层面宁虚低不虚高
+    console.warn(`[watchLive] 额度记账失败 openid=${openid.slice(0, 6)}… type=${type}:`, e.message)
+  }
+}
+
 /** 开播通知与故障告警共用：通知每个订阅者，汇总结果写日志 */
 async function notifySubscribers(subscribers, templateId, page, data, miniprogramState, label) {
   let sent = 0
@@ -180,8 +193,12 @@ async function notifySubscribers(subscribers, templateId, page, data, miniprogra
     const r = await sendSubs(openid, templateId, page, data, miniprogramState)
     if (r.ok) {
       sent += 1
-    } else if (r.errCode !== 43101) {
-      // 43101（没订阅额度）是常态不打进失败列表，避免噪音
+      await recordQuotaEvent(openid, 'spend')
+    } else if (r.errCode === 43101) {
+      // 43101（没订阅额度）是常态不打进失败列表；顺带把账本校准到 0
+      await recordQuotaEvent(openid, 'zero')
+    } else {
+      // 其他错误也不扣额度（平台没扣），进失败明细
       failures.push(`${openid.slice(0, 6)}…:${r.errCode}`)
     }
   }
@@ -254,10 +271,14 @@ async function handleStreamSuccess(uniqueId, subscribers, info, config) {
     )
     if (r.ok) {
       pushed += 1
+      await recordQuotaEvent(openid, 'spend')
     } else if (r.errCode === 'CONFIG' || r.errCode === 200014) {
       console.error(`[watchLive] 推送配置问题(${r.errCode})，后续用户跳过以防刷量`)
       break
-    } else if (r.errCode !== 43101) {
+    } else if (r.errCode === 43101) {
+      // 平台确认没有额度：账本归零校准（防账本虚高）
+      await recordQuotaEvent(openid, 'zero')
+    } else {
       console.warn(`[watchLive] 推送失败 openid=${openid.slice(0, 6)}… err=${r.errCode} ${r.errMsg}`)
     }
   }

@@ -7,6 +7,7 @@ import { getStreamerStatus } from '@/services/streamer';
 import { useFollowsWithStatus } from '@/hooks/useFollowsWithStatus';
 import { normalizeUniqueId, isValidUniqueId } from '@/utils/followRecord';
 import { requestLiveNotifyPermission } from '@/services/subscribeNotify';
+import { getQuota, QuotaInfo } from '@/services/notifyQuota';
 import { SUBS_TEMPLATE_ID } from '@/constants/notify';
 import StreamerCard from '@/components/StreamerCard';
 import EmptyState from '@/components/EmptyState';
@@ -17,6 +18,8 @@ const SubscribePage: React.FC = () => {
   const [input, setInput] = useState('');
   const [adding, setAdding] = useState(false);
   const [notifyBusy, setNotifyBusy] = useState(false);
+  // 订阅额度账本（推送前可见的可推送条数；null=读取失败，显示中性文案）
+  const [quota, setQuota] = useState<QuotaInfo | null>(null);
   // 关注列表（服务端持久化）+ 实时状态，与首页同一套逻辑
   const { list, setStatus, loading } = useFollowsWithStatus();
 
@@ -25,13 +28,21 @@ const SubscribePage: React.FC = () => {
   // 订阅消息能力只有微信端有，且模板 ID 已配置才展示入口
   const canNotify = process.env.TARO_ENV === 'weapp' && SUBS_TEMPLATE_ID !== '';
 
-  // 打开页面自动补攒一条额度（静默，不出提示）：
+  // 打开页面自动补攒一条额度（静默，不出提示）+ 顺路刷新额度显示：
   // 勾过「总是允许」的用户每次进来无感 +1；未勾选的用户微信会忽略无手势调用。
   // 手动点「开启」仍是主要入口，这里只是兜底增厚额度池。
   useEffect(() => {
-    if (canNotify) {
-      requestLiveNotifyPermission({ silent: true });
-    }
+    let alive = true;
+    (async () => {
+      if (canNotify) {
+        await requestLiveNotifyPermission({ silent: true });
+        const q = await getQuota();
+        if (alive) setQuota(q);
+      }
+    })();
+    return () => {
+      alive = false;
+    };
     // 仅页面首次挂载（tabBar 页面只 mount 一次）时触发
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -79,7 +90,11 @@ const SubscribePage: React.FC = () => {
     if (notifyBusy) return;
     setNotifyBusy(true);
     try {
-      await requestLiveNotifyPermission();
+      const result = await requestLiveNotifyPermission();
+      // 攒成功后立即刷新账本显示（accept 时 subscribeNotify 内部已记账）
+      if (result === 'accepted') {
+        setQuota(await getQuota());
+      }
     } finally {
       setNotifyBusy(false);
     }
@@ -106,6 +121,20 @@ const SubscribePage: React.FC = () => {
           </View>
         )}
       </View>
+
+      {/* 额度账本可视化：余量越保守越安全（43101 校准兜底），虚低提示引导用户攒 */}
+      {canNotify && quota && (
+        <View className={styles.quotaChip}>
+          <Text className={styles.quotaNum}>
+            {quota.quota > 0 ? `${quota.quota} 条可推` : '0 条可推'}
+          </Text>
+          <Text className={styles.quotaHint}>
+            {quota.quota > 0
+              ? `已推送 ${quota.totalSpent} 次 · 打开本页自动续攒`
+              : '点「开启」或下次打开本页攒额度'}
+          </Text>
+        </View>
+      )}
 
       <View className={styles.addBar}>
         <Input

@@ -11,7 +11,8 @@
 export const RPC = {
   getUserFollows: 'getUserFollows',
   toggleFollow: 'toggleFollow',
-  getStreamerStatus: 'getStreamerStatus'
+  getStreamerStatus: 'getStreamerStatus',
+  notifyQuota: 'notifyQuota'
 } as const;
 
 export type RpcName = (typeof RPC)[keyof typeof RPC];

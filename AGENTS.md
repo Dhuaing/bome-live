@@ -20,7 +20,8 @@
 | 订阅模板 | 「直播开播通知」公共模板，ID `N923NAse66knou-8SdrzLwYjQqtE5vVCoL3jqYn6aQo` |
 | 模板字段 | 达人名称/直播间名称/开播时间/备注 → thing1/thing2/time3/thing4（**无 number 字段**） |
 | 订阅模型 | 一次性订阅：用户每点一次「允许」= 1 条额度，推送 1 次消费 1 条 |
-| 收集集合 | `follows`（关注关系，`uniqueId`/`_openid`）、`watchState`（状态+心跳+指标；用户文档含 `sessionKey`/`roomTitle`/`lastPushAt`——同场合并窗的证据字段，坑 #8） |
+| 额度账本 | 微信无「查余额」API → 自建 `subsQuota` 集合（docId=openid）。攒：前端 accept→`notifyQuota(action:'earn')`；花：watchLive 推送成功→spend；43101→zero 归零校准。展示宁虚低不虚高（`_shared/quota-ledger.js`） |
+| 收集集合 | `follows`（关注关系，`uniqueId`/`_openid`）、`watchState`（状态+心跳+指标；用户文档含 `sessionKey`/`roomTitle`/`lastPushAt`——同场合并窗的证据字段，坑 #8）、`subsQuota`（额度账本） |
 | 触发器 | SCF timer `watch-live-timer`，cron `0 */1 * * * * *`（每分钟） |
 | 巡检节奏 | 自适应：有主播在播→分钟级；全员离线/失败→按 `watch-config.json` 的 `pacing` 冷却跳轮，跳轮也会写 `meta__pacing`（= 定时器心跳） |
 
