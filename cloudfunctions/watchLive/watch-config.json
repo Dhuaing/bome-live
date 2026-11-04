@@ -12,5 +12,10 @@
   "alertKeys": {
     "detail": "thing1",
     "failedAt": "time2"
+  },
+  "pacing": {
+    "idleMinutes": 2,
+    "failMinutes": 2,
+    "activeMinutes": 1
   }
 }

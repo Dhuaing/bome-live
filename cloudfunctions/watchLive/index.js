@@ -22,10 +22,16 @@ cloud.init({ env: cloud.DYNAMIC_CURRENT_ENV })
 const db = cloud.database()
 const { evaluate } = require('./_shared/watch-rules')
 const { buildSubsData, buildAlertData } = require('./_shared/notify-data')
+const { decideCooldownMinutes } = require('./_shared/pacing')
 
 const FOLLOW_COLLECTION = 'follows'
 const STATE_COLLECTION = 'watchState'
 const PAGE_SIZE = 100
+// 自监控元数据文档（与用户状态同集合，docId 加 meta 前缀区分）：
+// - PACING：下一轮是否跳过 + 每轮必写（哪怕跳轮），是定时器存活心跳
+// - METRICS：最近一轮巡检的摘要与耗时，运行时调优的观测面
+const PACING_DOC = 'meta__pacing'
+const METRICS_DOC = 'meta__metrics'
 
 // 新环境兜底：集合缺失时自建（管理端 SDK），部署即可用
 const { ensureCollection } = require('./_shared/ensure-collection')
@@ -260,13 +266,39 @@ async function handleStreamSuccess(uniqueId, subscribers, info, config) {
 
 exports.main = async () => {
   const config = loadWatchConfig()
+  const roundStartedAt = Date.now()
   try {
     // 集合兜底：follows / watchState 不存在则自建（首次部署后的第一轮会跑这里）
     await ensureCollection(db, FOLLOW_COLLECTION)
     await ensureCollection(db, STATE_COLLECTION)
 
+    // ── 节奏门：冷却期内只刷新心跳不巡检，省 QPS ──
+    // 注意：即使跳轮也必须写 PACING 文档——它是「定时器是否还活着」的心跳证据
+    let pacing = null
+    try {
+      pacing = await getStateDoc(PACING_DOC)
+    } catch (e) {
+      pacing = null
+    }
+    if (pacing && Number(pacing.waitUntil) > roundStartedAt) {
+      await putStateDoc(PACING_DOC, {
+        lastRoundAt: roundStartedAt,
+        waitUntil: pacing.waitUntil,
+        mode: 'cooldown'
+      })
+      console.log(`[watchLive] 冷却期至 ${new Date(Number(pacing.waitUntil)).toISOString()}，本轮跳过`)
+      return { code: 0, message: 'pacing-skip', pushed: 0 }
+    }
+
     const follows = await listAllFollows()
     if (follows.length === 0) {
+      // 空名单也进入冷却，空转每分钟查询集合没意义
+      const cooldownMs = decideCooldownMinutes({ anyLiving: false, anyFailed: false }, config.pacing) * 60 * 1000
+      await putStateDoc(PACING_DOC, {
+        waitUntil: roundStartedAt + cooldownMs,
+        lastRoundAt: roundStartedAt,
+        mode: 'idle-empty'
+      })
       console.log('[watchLive] 关注列表为空，本轮跳过')
       return { code: 0, message: 'empty', pushed: 0 }
     }
@@ -281,22 +313,61 @@ exports.main = async () => {
     }
 
     let pushed = 0
+    let failedStreams = 0
+    let livingStreams = 0
     for (const [uniqueId, openids] of byStreamer) {
       const q = await queryStatus(uniqueId)
       if (!q.ok) {
+        failedStreams += 1
         await handleStreamFailure(uniqueId, openids, q.error, config)
         continue
       }
+      if (q.info && q.info.status === 'living') livingStreams += 1
       pushed += await handleStreamSuccess(uniqueId, openids, q.info, config)
     }
 
     console.log(
       `[watchLive] 本轮完成：主播 ${byStreamer.size} 个 / 用户记录 ${follows.length} 条，推送 ${pushed} 条`
     )
-    return { code: 0, message: 'success', pushed }
+
+    // ── 自我调优：按本轮结果写下一轮冷却 + 落本轮指标 ──
+    const cooldownMinutes = decideCooldownMinutes(
+      { anyLiving: livingStreams > 0, anyFailed: failedStreams > 0 },
+      config.pacing
+    )
+    const mode = failedStreams > 0 ? 'fail-backoff' : (livingStreams > 0 ? 'active' : 'idle')
+    await putStateDoc(PACING_DOC, {
+      waitUntil: Date.now() + cooldownMinutes * 60 * 1000,
+      lastRoundAt: Date.now(),
+      mode
+    })
+    await putStateDoc(METRICS_DOC, {
+      startedAt: roundStartedAt,
+      durationMs: Date.now() - roundStartedAt,
+      streamers: byStreamer.size,
+      records: follows.length,
+      pushed,
+      failedStreams,
+      livingStreams,
+      mode,
+      nextCooldownMinutes: cooldownMinutes
+    })
+
+    return { code: 0, message: 'success', pushed, mode, nextCooldownMinutes: cooldownMinutes }
   } catch (err) {
     console.error('[watchLive] 本轮异常:', err)
     // 定时触发场景下抛错会记录在云函数日志里，可被开发者工具看到
+    // 异常轮也退避，避免抖音侧故障时每分钟白烧触发器调用
+    try {
+      const cooldownMs = decideCooldownMinutes({ anyLiving: false, anyFailed: true }, config.pacing) * 60 * 1000
+      await putStateDoc(PACING_DOC, {
+        waitUntil: Date.now() + cooldownMs,
+        lastRoundAt: Date.now(),
+        mode: 'error-backoff'
+      })
+    } catch (e) {
+      // 状态写入失败不影响返回
+    }
     return { code: -1, message: err.message || 'watchLive 异常' }
   }
 }

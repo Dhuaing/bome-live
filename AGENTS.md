@@ -1,0 +1,95 @@
+# AGENTS.md — AI 协作者手册（播了么 bome-live）
+
+> 本文件是给 AI 代理（OpenCode / Claude / Copilot 等）和新人工程师的项目热启动手册。
+> 每次踩到新坑请追加到「已知坑位」表格——这是项目的飞轮：踩坑一次，永久受益。
+
+## 项目是什么
+
+微信小程序「播了么」：追抖音主播直播，核心卖点是**电脑关机也能收到开播提醒**。
+
+- 前端：Taro 4 + React，一套代码出 H5（`dist-h5`）与微信小程序（`dist-weapp`）
+- 后端：微信云开发（免费环境）+ 云函数 + 定时触发器 + 订阅消息推送
+- 本机脚本 `scripts/watch-live.js` 是旧架构（必须开机），已由云端接管，仅作备用
+
+## 关键事实卡（改动前先读）
+
+| 主题 | 事实 |
+|---|---|
+| 云环境 ID | `bome-livedongyailongwang-d91c6e8`（免费、文档型数据库） |
+| appid | `wx47127cae29fda7e6`（project.config.json） |
+| 订阅模板 | 「直播开播通知」公共模板，ID `N923NAse66knou-8SdrzLwYjQqtE5vVCoL3jqYn6aQo` |
+| 模板字段 | 达人名称/直播间名称/开播时间/备注 → thing1/thing2/time3/thing4（**无 number 字段**） |
+| 订阅模型 | 一次性订阅：用户每点一次「允许」= 1 条额度，推送 1 次消费 1 条 |
+| 收集集合 | `follows`（关注关系，`uniqueId`/`_openid`）、`watchState`（状态+心跳+指标） |
+| 触发器 | SCF timer `watch-live-timer`，cron `0 */1 * * * * *`（每分钟） |
+| 巡检节奏 | 自适应：有主播在播→分钟级；全员离线/失败→按 `watch-config.json` 的 `pacing` 冷却跳轮，跳轮也会写 `meta__pacing`（= 定时器心跳） |
+
+## 构建与部署 SOP（顺序敏感）
+
+```powershell
+# 前端构建：环境变量必须显式传，否则模板 ID/环境 ID 落默认值（坑 #5）
+$env:TCB_ENV_ID = 'bome-livedongyailongwang-d91c6e8'
+$env:SUBS_TEMPLATE_ID = 'N923NAse66knou-8SdrzLwYjQqtE5vVCoL3jqYn6aQo'
+npm run build:weapp          # 内含 sync-cloud-shared.js 前置
+
+# 云函数部署（共享代码已同步进各函数目录）：
+& "C:\Program Files (x86)\Tencent\微信web开发者工具\cli.bat" cloud functions deploy `
+  --env bome-livedongyailongwang-d91c6e8 `
+  --names watchLive --project "D:\小程序" --remote-npm-install
+# 输出末尾表格才是真相（PowerShell 报 exit 1 是噪音，别信）
+
+# 改了 cloudfunctions/_shared/ 后必须先跑同步再部署：
+node scripts/sync-cloud-shared.js
+
+# 本机脚本退役/状态清零：
+node scripts/watch-live.js --reset
+```
+
+部署后验证链路：调用 watchLive → 查 `watchState` 的 `meta__pacing.lastRoundAt` 是否推进（定时器心跳）。
+
+## 已知坑位表（飞轮核心，按踩坑时间倒序追加）
+
+| # | 坑 | 症状 | 解法/要点 |
+|---|---|---|---|
+| 7 | **SCF 容器是 UTC** | 订阅消息开播时间显示 06:59，实际北京 14:59 | `formatTime` 一律 +8h 后用 `getUTC*` 渲染（见 `_shared/notify-data.js`）；**本地 Win 是 +8 看不出这坑**，凡时间渲染必须钉住时区测试 |
+| 6 | **`doc().update()` 对不存在文档是静默空操作** | 首轮巡检「成功」但 watchState 永远 0 条 | 不能靠「update 失败再 add」建文档；`putStateDoc` 先读后写 + add 兜底 + 并发竞态回退 update |
+| 5 | **构建环境变量必须显式传** | 产物里模板 ID/环境 ID 为空或旧默认值 → 订阅按钮消失/连错环境 | build 前设 `TCB_ENV_ID` + `SUBS_TEMPLATE_ID`；`scripts/doctor.js` 可验 |
+| 4 | **React 子组件 effect 先于父组件执行** | `wx.cloud.init` 写在 App 的 useEffect → store 首拉报「please call wx.cloud.init first」且被吞，关注列表空白 | init 提到模块加载期；`services/cloud.ts` 有 ensureCloudInit 兜底 |
+| 3 | **`scfGetFunctionLogs` 对微信环境永远空** | 用它验证定时器是否触发→假阴性 | 查 `watchState` 心跳文档/指标文档；`tcbGetFunctionLogs`/`tcbSearchClsLog` 需开日志服务 |
+| 2 | **IDE CLI/HTTP 通道做不到云 API 配置**（触发器、超时） | CLI 路由表无这些端点 | IDE 带 `--remote-debugging-port=9223` 启动 → CDP 驱动 cloudconsolev1 webview 里的 `window.cloudApi`（小驼峰参数：functionName/namespace/timeout/region） |
+| 1 | **微信数据库权限模型** | 客户端查询只见自己的文档（`_openid` 过滤）；服务端 read 全量 | 巡检函数刻意不按 openid 过滤；写库方（toggleFollow）责任带 `_openid` |
+
+## CDP 驱动 IDE（调试端口手法）
+
+IDE 须带调试端口启动（正常 IDE 没开端口时，先 `cli.bat quit` 再带端口重启）：
+
+```powershell
+Start-Process -FilePath "C:\Program Files (x86)\Tencent\微信web开发者工具\微信开发者工具.exe" -ArgumentList @("--remote-debugging-port=9223")
+& `...cli.bat` open --project "D:\小程序"
+```
+
+- 目标列表：`http://127.0.0.1:9223/json`
+- 求值助手：`node %TMP%\opencode\cdp-eval.js "<url子串>" "<base64表达式>"`（simulator-app-session=小程序逻辑层，wx 可用；cloudconsolev1=云控制台 webview，cloudApi 可用）
+- IDE 会闪退/被关——CLDP 失联先查进程与端口，重启即可
+- **云控制台 webview 卡死**时：`cdp-raw.js ... Page.reload` 重载后恢复
+
+## 边界与禁区（防 AI 误伤）
+
+1. **不真发推送/不动配额**：订阅额度是用户的资产；除非为验收且用户同意，不通过 openapi.send 消耗额度
+2. **不删 follows/watchState 用户数据**（探针文档自建自删，用完即清）
+3. **debugProbe 类临时云函数**：删除云函数用 `cloudApi.scfDeleteFunction`，本地目录同步删除，不留垃圾
+4. **部署验证只看输出表格**，不看 exit code；`--remote-npm-install` 函数创建中（Creating 状态）等 20s 重试
+5. 修改权限/环境配置必须跟用户确认——直接影响线上可用性
+
+## 常用诊断
+
+```powershell
+npm test                        # node --test scripts/*.test.js（聚合全部单测）
+node scripts/doctor.js          # 配置/同步/产物/环境 一键体检（AI 热启动先跑这个）
+npm run typecheck && npm run lint
+```
+
+云侧（IDE CDP 可用时，cloudconsolev1 webview）：
+- `cloudApi.tcbCountRecords/tcbQueryRecords({envId, tableName, mgoQuery})` 查集合
+- `cloudApi.scfGetFunctionInfo({functionName:'watchLive', namespace:'bome-livedongyailongwang-d91c6e8'})`
+- 心跳证据：`watchState` 的 `meta__pacing.lastRoundAt`（每轮必写，含跳轮）
