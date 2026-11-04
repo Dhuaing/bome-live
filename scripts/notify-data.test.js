@@ -17,7 +17,10 @@ const INFO = {
   nickname: '冻腰',
   roomTitle: '晚间冲分',
   viewerCount: 12345,
-  liveStartTime: new Date(2026, 9, 31, 20, 31).getTime()
+  // 用 Date.UTC 构造绝对时刻（= 北京时间 2026-10-31 20:31，Windows CI UTC 上值一致）。
+  // 踩过：原先用 new Date(2026,9,31,20,31) 按本地时区构造，Windows(+8) 全绿、
+  // Linux UTC 容器上 formatTime 渲染成次日 04:31，四条断言全炸（坑 #7 的测试变体）
+  liveStartTime: Date.UTC(2026, 9, 31, 12, 31)
 };
 
 test('formatTime：标准输出、无效值空串', () => {
