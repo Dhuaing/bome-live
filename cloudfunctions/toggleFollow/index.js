@@ -46,7 +46,12 @@ async function follow(coll, openid, uniqueId, params) {
     await coll.doc(found._id).update({ data: patch })
     return
   }
-  await coll.add({ data: record })
+  // 显式带上调用者 _openid：不依赖 SDK 自动注入——自动注入在部分调用
+  // 上下文（真机预览/非微信入口）会整个缺失，曾踩过：两条关注落库无
+  // _openid，任何用户都查不到它们，巡检端还白跑（watchState 出现
+  // undefined__* 档）。读取端 findExisting 一直是显式 where，写入就不能
+  // 靠隐式行为补齐（坑 #9）
+  await coll.add({ data: { ...record, _openid: openid } })
 }
 
 /** 取关：幂等，不存在也算成功 */
