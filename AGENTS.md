@@ -20,7 +20,7 @@
 | 订阅模板 | 「直播开播通知」公共模板，ID `N923NAse66knou-8SdrzLwYjQqtE5vVCoL3jqYn6aQo` |
 | 模板字段 | 达人名称/直播间名称/开播时间/备注 → thing1/thing2/time3/thing4（**无 number 字段**） |
 | 订阅模型 | 一次性订阅：用户每点一次「允许」= 1 条额度，推送 1 次消费 1 条 |
-| 收集集合 | `follows`（关注关系，`uniqueId`/`_openid`）、`watchState`（状态+心跳+指标） |
+| 收集集合 | `follows`（关注关系，`uniqueId`/`_openid`）、`watchState`（状态+心跳+指标；用户文档含 `sessionKey`/`roomTitle`/`lastPushAt`——同场合并窗的证据字段，坑 #8） |
 | 触发器 | SCF timer `watch-live-timer`，cron `0 */1 * * * * *`（每分钟） |
 | 巡检节奏 | 自适应：有主播在播→分钟级；全员离线/失败→按 `watch-config.json` 的 `pacing` 冷却跳轮，跳轮也会写 `meta__pacing`（= 定时器心跳） |
 
@@ -51,6 +51,7 @@ node scripts/watch-live.js --reset
 
 | # | 坑 | 症状 | 解法/要点 |
 |---|---|---|---|
+| 8 | **抖音 create_time 推流重连漂移 → 同场双推送** | 同标题连收两条推送（开播时间 15:00/15:43，间隔 43min），白烧用户订阅额度 | 合并窗解决：`SESSION_MERGE_MS`=90min，`living→living` 漂移≤窗且标题不变→同场静默更新 sessionKey；`offline→living` 回看 `lastPushAt`（掉线秒重开离线轮观察不到）。代价：90min 内同标题真重开不推（可接受，见 `_shared/watch-rules.js`） |
 | 7 | **SCF 容器是 UTC** | 订阅消息开播时间显示 06:59，实际北京 14:59 | `formatTime` 一律 +8h 后用 `getUTC*` 渲染（见 `_shared/notify-data.js`）；**本地 Win 是 +8 看不出这坑**，凡时间渲染必须钉住时区测试 |
 | 6 | **`doc().update()` 对不存在文档是静默空操作** | 首轮巡检「成功」但 watchState 永远 0 条 | 不能靠「update 失败再 add」建文档；`putStateDoc` 先读后写 + add 兜底 + 并发竞态回退 update |
 | 5 | **构建环境变量必须显式传** | 产物里模板 ID/环境 ID 为空或旧默认值 → 订阅按钮消失/连错环境 | build 前设 `TCB_ENV_ID` + `SUBS_TEMPLATE_ID`；`scripts/doctor.js` 可验 |

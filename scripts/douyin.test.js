@@ -68,7 +68,7 @@ test('evaluate：同一场直播不重复推送', () => {
   assert.strictEqual(r.notify, false);
 });
 
-test('evaluate：开播时间跳变超过阈值视为换场，推送', () => {
+test('evaluate：跳变超过噪声窗但无标题可比（信息缺失）→ fail-open 推送，不漏报真开场', () => {
   const r = evaluate(
     { status: 'living', sessionKey: 5000 },
     { status: 'living', liveStartTime: 5000 + 6 * 60 * 1000 }
