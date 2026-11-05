@@ -24,34 +24,57 @@ function ensureCloudInit() {
 const GATEWAY_BASE = '/api'
 
 /**
+ * 幂等读端点白名单：网络抖动时最多自动重试一次。
+ * 只放纯读（不产生副作用）的 RPC——写类（toggleFollow/notifyQuota earn）
+ * 有自己的业务语义（记账/乐观更新），重试会造成双记账，绝不进名单。
+ */
+const RETRYABLE_RPC = new Set(['getStreamerStatus', 'getUserFollows']);
+
+/** 网络层瞬断重试：仅对白名单端点，最多一次短退避 */
+async function withTransportRetry<T>(name: string, fn: () => Promise<T>): Promise<T> {
+  try {
+    return await fn();
+  } catch (e) {
+    if (!RETRYABLE_RPC.has(name)) throw e;
+    await new Promise((r) => setTimeout(r, 700));
+    return fn();
+  }
+}
+
+/**
  * 调用云函数。
  * 失败一律抛错，不再回退本地假数据——宁可让调用方显示错误，
  * 也不能把伪造的状态/成功当真实结果展示给用户。
+ * 业务错误（code!=0）永不重试；仅读端点的传输层瞬断自动重试一次。
  */
 export async function callFunction<T = any>(name: string, data?: Record<string, any>): Promise<T> {
   // 微信小程序走 Taro.cloud
   if (isWeapp) {
     ensureCloudInit()
-    const res = await Taro.cloud.callFunction({ name, data })
-    const result = res.result as { code: number; message: string; data: T }
-    if (result.code !== 0) {
-      console.error(`[Cloud] ${name} failed:`, result.message)
-      throw new Error(result.message || '请求失败')
-    }
-    return result.data
+    return withTransportRetry(name, async () => {
+      const res = await Taro.cloud.callFunction({ name, data })
+      const result = res.result as { code: number; message: string; data: T }
+      if (result.code !== 0) {
+        console.error(`[Cloud] ${name} failed:`, result.message)
+        throw new Error(result.message || '请求失败')
+      }
+      return result.data
+    })
   }
 
   // H5 走 HTTP 网关
-  const resp = await fetch(`${GATEWAY_BASE}/${name}`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(data || {})
+  return withTransportRetry(name, async () => {
+    const resp = await fetch(`${GATEWAY_BASE}/${name}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(data || {})
+    })
+    const result = (await resp.json()) as { code: number; message: string; data: T }
+    if (result.code !== 0) {
+      throw new Error(result.message || '请求失败')
+    }
+    return result.data
   })
-  const result = (await resp.json()) as { code: number; message: string; data: T }
-  if (result.code !== 0) {
-    throw new Error(result.message || '请求失败')
-  }
-  return result.data
 }
 
 export function getDatabase() {

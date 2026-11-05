@@ -15,7 +15,7 @@ const COLLECTION = 'follows'
 /** 兼容 HTTP 网关调用（参数在 event.body / queryStringParameters） */
 const { parseParams } = require('./_shared/parseParams')
 // 记录构造规则与 H5 端、前端共用同一份生成代码
-const { buildFollowRecord, isValidUniqueId, isValidAction } = require('./_shared/follow-record')
+const { buildFollowRecord, isValidUniqueId, isValidAction, buildFollowDocId } = require('./_shared/follow-record')
 // 新环境兜底：集合缺失时自建，部署即可用
 const { ensureCollection } = require('./_shared/ensure-collection')
 
@@ -51,7 +51,20 @@ async function follow(coll, openid, uniqueId, params) {
   // _openid，任何用户都查不到它们，巡检端还白跑（watchState 出现
   // undefined__* 档）。读取端 findExisting 一直是显式 where，写入就不能
   // 靠隐式行为补齐（坑 #9）
-  await coll.add({ data: { ...record, _openid: openid } })
+  //
+  // 健壮性：新增用确定性 _id（openid__uniqueId）而非自增——同一用户对
+  // 同一主播的并发双插（快速双击/网络重试两路请求）在 findExisting 的
+  // 读-写窗口里都会看到「不存在」而各自 add 一条；用 _id 唯一性把
+  // 第二条天然堵死，冲突时回退 update 保证语义仍是「关注成功」
+  const docId = buildFollowDocId(openid, uniqueId)
+  try {
+    await coll.add({ data: { _id: docId, ...record, _openid: openid } })
+  } catch (e) {
+    // 并发第二条到达（_id 已存在）→ 覆盖为最新推演值，幂等语义不变
+    const isConflict = /exists|duplicate|(_id|602)/i.test(String(e.errCode || e.errMsg || e.message))
+    if (!isConflict) throw e
+    await coll.doc(docId).update({ data: record })
+  }
 }
 
 /** 取关：幂等，不存在也算成功 */

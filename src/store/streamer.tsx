@@ -17,6 +17,9 @@ interface StreamerStore {
 
 const StreamerContext = createContext<StreamerStore | null>(null);
 
+/** in-flight 锁：同一主播上一次请求未完成时忽略重复点击（防并发双插/竞态回滚错乱） */
+const pendingFollows = new Set<string>();
+
 export const StreamerProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [follows, setFollows] = useState<FollowedStreamer[]>([]);
   const [followedIds, setFollowedIds] = useState<string[]>([]);
@@ -54,6 +57,10 @@ export const StreamerProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         Taro.showToast({ title: '该主播未接入抖音号', icon: 'none' });
         return;
       }
+      // in-flight 去重：同一主播请求没回来之前，重复点击直接忽略
+      // （防网络慢时双击 → 两路并发请求 → 云端 findExisting 读-写窗口双插）
+      if (pendingFollows.has(uniqueId)) return;
+      pendingFollows.add(uniqueId);
 
       const action = followedIds.includes(uniqueId) ? 'unfollow' : 'follow';
       const prevFollows = follows;
@@ -89,6 +96,8 @@ export const StreamerProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         setFollowedIds(prevIds);
         setFollows(prevFollows);
         Taro.showToast({ title: e?.message || '操作失败', icon: 'none' });
+      } finally {
+        pendingFollows.delete(uniqueId);
       }
     },
     [followedIds, follows]
