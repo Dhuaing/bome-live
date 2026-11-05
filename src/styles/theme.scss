@@ -14,10 +14,14 @@ $color-error: #FF3B30;
 $color-info: #007AFF;
 
 // 背景色
-$color-bg-page: #F5F5F7;
+$color-bg-page: #F6F6F8;
 $color-bg-card: #FFFFFF;
 $color-bg-hover: #F2F3F5;
 $color-bg-dark: #1A1A1A;
+
+// 品牌晕染：页面顶部一抹极浅的品牌红，向下渐隐到中性灰
+// （用于各页 .page 的 background-image 顶部段；让「白卡+浅灰底」多一层品牌呼吸感）
+$hero-tint: #FBEFF2;
 
 // 文本色
 $color-text-primary: #1C1C1E;

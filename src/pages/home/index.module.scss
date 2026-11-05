@@ -2,7 +2,11 @@
 
 .page {
   min-height: 100vh;
-  background: $color-bg-page;
+  // 顶部一抹品牌红晕染渐隐到中性灰（比平铺浅灰多一层品牌呼吸感；
+  // 渐变固定高度 + no-repeat，页面拉长时下方自然延续 background-color）
+  background-color: $color-bg-page;
+  background-image: linear-gradient(180deg, $hero-tint 0%, $color-bg-page 520rpx);
+  background-repeat: no-repeat;
   padding-bottom: $spacing-xl;
 }
 
@@ -10,8 +14,17 @@
   padding: $spacing-lg $spacing-lg 0;
 }
 
+// 大屏轮播：weapp Swiper 必须给确定高度；卡片高度自动撑满每屏
+// （在播屏内容较多，按偏高一侧取值；离线屏底部留白由 dots 占位补齐视觉）
+.heroSwiper {
+  height: 620rpx;
+  border-radius: $radius-xl;
+}
+
 .heroCard {
   position: relative;
+  height: 100%;
+  box-sizing: border-box;
   border-radius: $radius-xl;
   overflow: hidden;
   padding: $spacing-xl;
@@ -20,7 +33,8 @@
 }
 
 .heroLiving {
-  background: linear-gradient(135deg, #2d0a12 0%, #1a1a1a 60%);
+  // 在播：品牌红从左上切入，三段式亮-暗-更深，滚动的光感比平铺黑红更立体
+  background: linear-gradient(135deg, #43101d 0%, #2b0a15 45%, #17171a 100%);
 
   &::before {
     content: '';
@@ -29,13 +43,14 @@
     left: 0;
     right: 0;
     bottom: 0;
-    background: linear-gradient(135deg, rgba(254, 44, 85, 0.25) 0%, transparent 60%);
+    background: linear-gradient(135deg, rgba(254, 44, 85, 0.3) 0%, transparent 55%);
     pointer-events: none;
   }
 }
 
 .heroOffline {
-  background: linear-gradient(135deg, #2a2a2a 0%, #1a1a1a 100%);
+  // 离线：近黑的冷灰，避免与页面浅灰底打架；底部留微弱品牌辉光呼应页面顶部
+  background: linear-gradient(135deg, #242428 0%, #131316 100%);
 }
 
 .heroHeader {
@@ -71,17 +86,6 @@
   padding: 2rpx 14rpx;
   border-radius: $radius-round;
   background: rgba(255, 255, 255, 0.15);
-}
-
-// 换一换：右侧半透明小胶囊，点击循环切换大屏主播
-// （heroHeader 已是 flex；heroInfo flex:1 占中间，此件自然靠右）
-.heroCycle {
-  flex-shrink: 0;
-  font-size: $font-size-xs;
-  color: $color-text-white;
-  background: rgba(255, 255, 255, 0.15);
-  padding: 8rpx 20rpx;
-  border-radius: $radius-round;
 }
 
 .heroStatus {

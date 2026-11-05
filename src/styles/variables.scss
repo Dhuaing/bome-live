@@ -33,9 +33,9 @@ $button-height-sm: 64rpx; // 小按钮（次要操作）
 $button-height-md: 80rpx; // 常规按钮（主流标准）
 $button-height-lg: 96rpx; // 大按钮（主要操作、底部固定）
 
-// 阴影（语义化）
-$shadow-card: 0 2rpx 12rpx rgba(0, 0, 0, 0.08); // 卡片阴影
-$shadow-card-hover: 0 4rpx 20rpx rgba(0, 0, 0, 0.12); // 卡片悬浮
+// 阴影（语义化）——暖调双阴影：近实一层 + 远泛一层极淡的品牌红，浮起感更柔
+$shadow-card: 0 2rpx 10rpx rgba(30, 10, 15, 0.05), 0 8rpx 24rpx rgba(254, 44, 85, 0.05); // 卡片阴影
+$shadow-card-hover: 0 4rpx 16rpx rgba(30, 10, 15, 0.08), 0 12rpx 32rpx rgba(254, 44, 85, 0.08); // 卡片悬浮
 $shadow-float: 0 4rpx 16rpx rgba(0, 0, 0, 0.1); // 浮层阴影（如筛选栏、底部操作栏）
 $shadow-popup: 0 8rpx 32rpx rgba(0, 0, 0, 0.15); // 弹窗阴影
 

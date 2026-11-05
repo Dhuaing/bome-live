@@ -1,5 +1,5 @@
 import React from 'react';
-import { View, Text, Image, Button } from '@tarojs/components';
+import { View, Text, Image, Button, Swiper, SwiperItem } from '@tarojs/components';
 import Taro, { useDidShow, usePullDownRefresh } from '@tarojs/taro';
 import { platformMap } from '@/constants/platform';
 import type { Streamer } from '@/types/streamer';
@@ -14,24 +14,25 @@ const HomePage: React.FC = () => {
   const { isFollowed, toggleFollow } = useStreamerStore();
   // 关注列表 + 实时状态，与订阅页同一套真实数据
   const { list: followedStreamers, refresh, loading } = useFollowsWithStatus();
-  // 大屏手动切换：-1 = 自动（在播优先，否则第一位）；>=0 = 用户点「换一换」锁定的位次
-  const [heroIndex, setHeroIndex] = React.useState(-1);
+  // 大屏轮播：受控 current——默认对准在播主播，之后交给 autoplay/手势自由转
+  const [activeIndex, setActiveIndex] = React.useState(0);
 
-  // 主打卡片：用户手动锁定 > 在播优先 > 第一位
+  // 主打卡片：在播优先 > 第一位（决定轮播起点；每屏一个主播，各有按钮）
   const featured: Streamer | undefined =
-    (heroIndex >= 0 && followedStreamers[heroIndex % followedStreamers.length]) ||
-    followedStreamers.find((s) => s.status === 'living') ||
-    followedStreamers[0];
+    followedStreamers.find((s) => s.status === 'living') || followedStreamers[0];
 
-  /** 循环切换大屏主播：换一换（列表只剩 1 人时点了等于没换，静默即可） */
-  const cycleHero = () => {
-    if (followedStreamers.length <= 1) return;
-    setHeroIndex((prev) => {
-      const next = prev + 1;
-      // 越界（列表变短）自动回到 0 重新轮转
-      return next >= followedStreamers.length ? 0 : next;
-    });
-  };
+  // 数据就绪/在播集合变化时，把轮播对准在播主播（多人在播时取第一个）
+  const livingIds = followedStreamers
+    .filter((s) => s.status === 'living')
+    .map((s) => s.uniqueId)
+    .join(',');
+  React.useEffect(() => {
+    if (!livingIds) return; // 全员离线不干预，轮播自由转
+    const livingIdx = followedStreamers.findIndex((s) => s.status === 'living');
+    if (livingIdx >= 0) setActiveIndex(livingIdx);
+    //livingIds 已是集合摘要，变化才干预；followedStreamers 为闭包当前值
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [livingIds]);
 
   usePullDownRefresh(() => {
     refresh();
@@ -42,11 +43,11 @@ const HomePage: React.FC = () => {
     refresh();
   });
 
-  const handleEnterRoom = () => {
-    if (!featured) return;
-    if (featured.status === 'living' && featured.roomUrl) {
+  /** 进入某屏主播的直播间：未开播时给出提示 */
+  const handleEnterRoom = (s: Streamer) => {
+    if (s.status === 'living' && s.roomUrl) {
       Taro.setClipboardData({
-        data: featured.roomUrl,
+        data: s.roomUrl,
         success: () => Taro.showToast({ title: '直播间链接已复制', icon: 'success' })
       });
     } else {
@@ -54,9 +55,8 @@ const HomePage: React.FC = () => {
     }
   };
 
-  const handleViewDetail = () => {
-    if (!featured) return;
-    Taro.navigateTo({ url: `/pages/streamer-detail/index?id=${featured.uniqueId}` });
+  const handleViewDetail = (s: Streamer) => {
+    Taro.navigateTo({ url: `/pages/streamer-detail/index?id=${s.uniqueId}` });
   };
 
   const goSubscribe = () => {
@@ -84,84 +84,95 @@ const HomePage: React.FC = () => {
     );
   }
 
-  const platform = platformMap[featured.platform];
-  const platformLabel = featured.category
-    ? `${platform.name} · ${featured.category}`
-    : platform.name;
-
   return (
     <View className={styles.page}>
       <View className={styles.heroSection}>
-        <View
-          className={`${styles.heroCard} ${featured.status === 'living' ? styles.heroLiving : styles.heroOffline}`}
+        <Swiper
+          className={styles.heroSwiper}
+          current={activeIndex}
+          autoplay
+          circular
+          interval={4500}
+          duration={450}
+          indicatorDots
+          indicatorColor="rgba(255, 255, 255, 0.3)"
+          indicatorActiveColor="#ffffff"
+          onChange={(e) => setActiveIndex(e.detail.current)}
         >
-          <View className={styles.heroHeader}>
-            <Image
-              className={styles.heroAvatar}
-              src={featured.avatar}
-              mode="aspectFill"
-              onError={() => console.error('[Home] featured avatar load failed')}
-            />
-            <View className={styles.heroInfo}>
-              <Text className={styles.heroName}>{featured.name}</Text>
-              <Text
-                className={styles.heroPlatform}
-                style={{ background: platform.color + '30', color: platform.color }}
-              >
-                {platformLabel}
-              </Text>
-            </View>
-            {followedStreamers.length > 1 && (
-              <View className={styles.heroCycle} hoverClass={styles.pressed} hoverStayTime={80} onClick={cycleHero}>
-                <Text>⇄ 换一换</Text>
-              </View>
-            )}
-          </View>
+          {followedStreamers.map((s) => {
+            const platform = platformMap[s.platform];
+            const platformLabel = s.category ? `${platform.name} · ${s.category}` : platform.name;
+            return (
+              <SwiperItem key={s.uniqueId}>
+                <View
+                  className={`${styles.heroCard} ${s.status === 'living' ? styles.heroLiving : styles.heroOffline}`}
+                >
+                  <View className={styles.heroHeader}>
+                    <Image
+                      className={styles.heroAvatar}
+                      src={s.avatar}
+                      mode="aspectFill"
+                      onError={() => console.error('[Home] hero avatar load failed:', s.uniqueId)}
+                    />
+                    <View className={styles.heroInfo}>
+                      <Text className={styles.heroName}>{s.name}</Text>
+                      <Text
+                        className={styles.heroPlatform}
+                        style={{ background: platform.color + '30', color: platform.color }}
+                      >
+                        {platformLabel}
+                      </Text>
+                    </View>
+                  </View>
 
-          <View className={styles.heroStatus}>
-            {featured.status === 'living' ? (
-              <View className={styles.statusLiving}>
-                <View className={styles.liveDot} />
-                <Text>正在直播</Text>
-              </View>
-            ) : (
-              <Text className={styles.statusOffline}>暂未开播</Text>
-            )}
-          </View>
+                  <View className={styles.heroStatus}>
+                    {s.status === 'living' ? (
+                      <View className={styles.statusLiving}>
+                        <View className={styles.liveDot} />
+                        <Text>正在直播</Text>
+                      </View>
+                    ) : (
+                      <Text className={styles.statusOffline}>暂未开播</Text>
+                    )}
+                  </View>
 
-          {featured.status === 'living' ? (
-            <View className={styles.heroRoom}>
-              <Text className={styles.roomTitle}>{featured.roomTitle}</Text>
-              <View className={styles.roomMeta}>
-                <Text className={styles.roomMetaItem}>👁 {formatCount(featured.viewerCount || 0)} 在线</Text>
-                <Text className={styles.roomMetaItem}>⏱ 已播 {formatDuration(featured.liveStartTime || 0)}</Text>
-              </View>
-            </View>
-          ) : (
-            <View className={styles.offlineTip}>
-              <Text>抖音号：{featured.uniqueId}</Text>
-            </View>
-          )}
+                  {s.status === 'living' ? (
+                    <View className={styles.heroRoom}>
+                      <Text className={styles.roomTitle}>{s.roomTitle}</Text>
+                      <View className={styles.roomMeta}>
+                        <Text className={styles.roomMetaItem}>👁 {formatCount(s.viewerCount || 0)} 在线</Text>
+                        <Text className={styles.roomMetaItem}>⏱ 已播 {formatDuration(s.liveStartTime || 0)}</Text>
+                      </View>
+                    </View>
+                  ) : (
+                    <View className={styles.offlineTip}>
+                      <Text>抖音号：{s.uniqueId}</Text>
+                    </View>
+                  )}
 
-          <View className={styles.heroActions}>
-            <Button
-              className={styles.primaryBtn}
-              hoverClass={styles.pressed}
-              hoverStayTime={80}
-              onClick={handleEnterRoom}
-            >
-              {featured.status === 'living' ? '进入直播间' : '开播提醒我'}
-            </Button>
-            <Button
-              className={styles.secondaryBtn}
-              hoverClass={styles.pressed}
-              hoverStayTime={80}
-              onClick={handleViewDetail}
-            >
-              详情
-            </Button>
-          </View>
-        </View>
+                  <View className={styles.heroActions}>
+                    <Button
+                      className={styles.primaryBtn}
+                      hoverClass={styles.pressed}
+                      hoverStayTime={80}
+                      onClick={() => handleEnterRoom(s)}
+                    >
+                      {s.status === 'living' ? '进入直播间' : '开播提醒我'}
+                    </Button>
+                    <Button
+                      className={styles.secondaryBtn}
+                      hoverClass={styles.pressed}
+                      hoverStayTime={80}
+                      onClick={() => handleViewDetail(s)}
+                    >
+                      详情
+                    </Button>
+                  </View>
+                </View>
+              </SwiperItem>
+            );
+          })}
+        </Swiper>
       </View>
 
       <View className={styles.section}>
