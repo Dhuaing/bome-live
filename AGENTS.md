@@ -88,6 +88,7 @@ node scripts/watch-live.js --reset
 
 | # | 坑 | 症状 | 解法/要点 |
 |---|---|---|---|
+| 10 | **CDP 管理端 `tcbUpdateItem` 的 `mgoUpdate` 是整文档替换，不是 $set patch** | 运维迁移只补一个字段（`mgoUpdate:{_openid}`）→ 其余字段（uniqueId/name/status）被整个洗掉，巡检 streamers 数骤降 | 云函数内 `doc().update({data:patch})` 才是增量语义；CDP 管理端更新必须**先读全文档→拼完整替换体→再写**（坑 #6 的姊妹教训，管理端更凶）；恢复验证以 `meta__metrics.streamers/records` 计数为终检证据 |
 | 9 | **add 依赖 SDK 自动注入 `_openid`，部分调用上下文会失效** | 新端点添加的关注落库后 `_openid` 字段整个缺失 → 该用户自己都查不到这条关注，巡检端还为 `undefined__*` 白跑状态档 | 写库方必须**显式**带 `_openid`（云函数用 `getWXContext().OPENID`），与读取端显式 `where` 对称；别赌 wx-server-sdk 自动注入。历史坑 #1 的姊妹教训 |
 | 8 | **抖音 create_time 推流重连漂移 → 同场双推送** | 同标题连收两条推送（开播时间 15:00/15:43，间隔 43min），白烧用户订阅额度 | 合并窗解决：`SESSION_MERGE_MS`=90min，`living→living` 漂移≤窗且标题不变→同场静默更新 sessionKey；`offline→living` 回看 `lastPushAt`（掉线秒重开离线轮观察不到）。代价：90min 内同标题真重开不推（可接受，见 `_shared/watch-rules.js`） |
 | 7 | **SCF 容器是 UTC** | 订阅消息开播时间显示 06:59，实际北京 14:59 | `formatTime` 一律 +8h 后用 `getUTC*` 渲染（见 `_shared/notify-data.js`）；**本地 Win 是 +8 看不出这坑**，凡时间渲染必须钉住时区测试。**测试自身也会踩**：`new Date(y,m,d,h)` 按宿主机时区构造，Windows 绿、CI 的 UTC 容器炸——测试里构造绝对时刻必须用 `Date.UTC()` 或带偏移的 `Date.parse`（本地复现法：`$env:TZ='UTC'; npm test`） |
