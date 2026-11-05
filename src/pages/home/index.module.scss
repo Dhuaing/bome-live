@@ -73,6 +73,17 @@
   background: rgba(255, 255, 255, 0.15);
 }
 
+// 换一换：右侧半透明小胶囊，点击循环切换大屏主播
+// （heroHeader 已是 flex；heroInfo flex:1 占中间，此件自然靠右）
+.heroCycle {
+  flex-shrink: 0;
+  font-size: $font-size-xs;
+  color: $color-text-white;
+  background: rgba(255, 255, 255, 0.15);
+  padding: 8rpx 20rpx;
+  border-radius: $radius-round;
+}
+
 .heroStatus {
   position: relative;
   z-index: 1;

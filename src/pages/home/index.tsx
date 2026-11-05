@@ -14,10 +14,24 @@ const HomePage: React.FC = () => {
   const { isFollowed, toggleFollow } = useStreamerStore();
   // 关注列表 + 实时状态，与订阅页同一套真实数据
   const { list: followedStreamers, refresh, loading } = useFollowsWithStatus();
+  // 大屏手动切换：-1 = 自动（在播优先，否则第一位）；>=0 = 用户点「换一换」锁定的位次
+  const [heroIndex, setHeroIndex] = React.useState(-1);
 
-  // 主打卡片：优先展示正在直播的那位，没有在播的则展示第一位
+  // 主打卡片：用户手动锁定 > 在播优先 > 第一位
   const featured: Streamer | undefined =
-    followedStreamers.find((s) => s.status === 'living') || followedStreamers[0];
+    (heroIndex >= 0 && followedStreamers[heroIndex % followedStreamers.length]) ||
+    followedStreamers.find((s) => s.status === 'living') ||
+    followedStreamers[0];
+
+  /** 循环切换大屏主播：换一换（列表只剩 1 人时点了等于没换，静默即可） */
+  const cycleHero = () => {
+    if (followedStreamers.length <= 1) return;
+    setHeroIndex((prev) => {
+      const next = prev + 1;
+      // 越界（列表变短）自动回到 0 重新轮转
+      return next >= followedStreamers.length ? 0 : next;
+    });
+  };
 
   usePullDownRefresh(() => {
     refresh();
@@ -97,6 +111,11 @@ const HomePage: React.FC = () => {
                 {platformLabel}
               </Text>
             </View>
+            {followedStreamers.length > 1 && (
+              <View className={styles.heroCycle} hoverClass={styles.pressed} hoverStayTime={80} onClick={cycleHero}>
+                <Text>⇄ 换一换</Text>
+              </View>
+            )}
           </View>
 
           <View className={styles.heroStatus}>
