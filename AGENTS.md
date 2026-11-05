@@ -48,6 +48,42 @@ node scripts/watch-live.js --reset
 
 部署后验证链路：调用 watchLive → 查 `watchState` 的 `meta__pacing.lastRoundAt` 是否推进（定时器心跳）。
 
+## AI 自我维护 SOP（运行时自护 + 少量人工干预）
+
+分层设计目标：**AI 自己发现 → 自己修复 → 只在『验收』和『授权』两点打扰人**。
+
+### 自动层（无人值守持续生效）
+
+| 机制 | 文档依据 | 自愈动作 |
+|---|---|---|
+| 巡检自适应（含连败指数退避） | `meta__pacing.failStreak` | 失败持续 → 冷却 ×2/×4/×8 自动放大到 30min；恢复 一轮即清零 |
+| 心跳停摆自愈 | `meta__pacing.lastRoundAt` | `guardian` 云函数每天 08:00/20:00 自检，停摆 >20min → 补调一轮 watchLive |
+| 无主关注隔离 | `meta__orphans` | 巡检自动跳过订阅、不产生脏状态档 |
+| 额度账本校准 | `subsQuota`（43101→zero） | 账本永远向平台真实回答对齐 |
+
+值班脚本 `scripts/duty.js`（本机/AI 都能跑）：
+1. `node scripts/duty.js` —— 手动/AI 值守：本地体检 + 读云端自检 → 写 `docs/运维日志/YYYY-MM-DD.md`
+2. `--auto` —— 只提交日志，供计划任务调用
+3. Windows 计划任务 `bome-duty`（每天 21:00）→ `scripts/duty-task.bat` → `duty.js --auto`
+
+值班脚本的 CDP 读数坑（新踩 2026-11-05）：
+- `tcbQueryRecords` 条件查询必须同时带 `mgoQuery`（JSON 字符串）+ `mgoLimit`，缺 mgoLimit 报 MissingParameter
+- cdp-eval.js 返回值包了一层 `{type, value}`——读数在 `.value` 里，忘解包会把「读失败」报销成「无事故」
+- 脚本已内置防失真：五份 meta__ 文档全空时按「读数不可用」降级，不假报平安
+
+### AI 接手维护的标准动作（每次会话维护开场）
+
+1. 读 `docs/运维日志/ 最新一篇` → 有没有待处理事故
+2. `node scripts/doctor.js && npm test` → 本地有没有野火
+3. 有 incidents → 按坑位表修复 → 部署 → 修复后把 `meta__incidents` 已办清单注释进运维日志
+4. 无事 → 一句话回报「今日值班：无事故」，结束
+
+### 开发者的少量干预点（唯一打扰面）
+
+- 「验收」：修复涉及真人接收到推送（额度/模板内容变化）→ AI 修复后请你真机确认一次
+- 「授权」：动权限配置、删用户数据、换云环境类不可逆动作 → AI 必须先问你
+- 其余（修 bug/部署/写代码/查指标）AI 全自动，无需等待
+
 ## 已知坑位表（飞轮核心，按踩坑时间倒序追加）
 
 | # | 坑 | 症状 | 解法/要点 |

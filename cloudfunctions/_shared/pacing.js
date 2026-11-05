@@ -22,9 +22,15 @@ function pickPositiveInt(value, fallback) {
 /**
  * 计算下一轮冷却分钟数。
  *
+ * 失败自愈策略（连续失败指数退避）：
+ *   第 1 轮失败 → failMinutes；第 2 轮 → ×2；第 3 轮 → ×4 … 上限 30 分钟。
+ *   抖音接口抖动半分钟能自愈则只多等一分钟；持续大改版则自动减速，
+ *   不白烧配额，也不需要任何人盯着。
+ *
  * @param {object} ctx 上一轮巡检摘要
- * @param {boolean} ctx.anyLiving 是否有主播在播
- * @param {boolean} ctx.anyFailed 是否有查询失败的主播
+ * @param {boolean} ctx.anyLiving  是否有主播在播
+ * @param {boolean} ctx.anyFailed  是否有查询失败的主播
+ * @param {number}  [ctx.failStreak] 连续失败轮数（上一轮的值，写入方负责传递/清零）
  * @param {object} cfg 巡检配置（watch-config.json 的 pacing 段，可为空）
  * @param {number} [cfg.idleMinutes]  全员离线时的冷却分钟数（默认 2）
  * @param {number} [cfg.failMinutes]  出现查询失败时的冷却分钟数（默认 2）
@@ -37,7 +43,11 @@ function decideCooldownMinutes(ctx, cfg) {
   const active = pickPositiveInt(cfg && cfg.activeMinutes, 1);
 
   if (ctx && ctx.anyLiving) return active;
-  if (ctx && ctx.anyFailed) return Math.max(idle, fail);
+  if (ctx && ctx.anyFailed) {
+    const streak = ctx && Number(ctx.failStreak) > 0 ? Math.floor(Number(ctx.failStreak)) : 0;
+    const backoff = Math.min(streak, 4); // ×2^streak，封顶 ×8
+    return Math.min(Math.max(idle, fail) * Math.pow(2, backoff), 30);
+  }
   return idle;
 }
 

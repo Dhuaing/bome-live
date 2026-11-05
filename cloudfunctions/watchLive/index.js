@@ -367,15 +367,19 @@ exports.main = async () => {
     )
 
     // ── 自我调优：按本轮结果写下一轮冷却 + 落本轮指标 ──
+    // 连败轮数计数：任何一轮没有失败就清零；持续失败时指数退避由 pacing 纯函数处理
+    const prevStreak = Number(pacing && pacing.failStreak) > 0 ? Number(pacing.failStreak) : 0
+    const failStreak = failedStreams > 0 ? prevStreak + 1 : 0
     const cooldownMinutes = decideCooldownMinutes(
-      { anyLiving: livingStreams > 0, anyFailed: failedStreams > 0 },
+      { anyLiving: livingStreams > 0, anyFailed: failedStreams > 0, failStreak },
       config.pacing
     )
     const mode = failedStreams > 0 ? 'fail-backoff' : (livingStreams > 0 ? 'active' : 'idle')
     await putStateDoc(PACING_DOC, {
       waitUntil: Date.now() + cooldownMinutes * 60 * 1000,
       lastRoundAt: Date.now(),
-      mode
+      mode,
+      failStreak
     })
     await putStateDoc(METRICS_DOC, {
       startedAt: roundStartedAt,
@@ -397,11 +401,15 @@ exports.main = async () => {
     // 定时触发场景下抛错会记录在云函数日志里，可被开发者工具看到
     // 异常轮也退避，避免抖音侧故障时每分钟白烧触发器调用
     try {
-      const cooldownMs = decideCooldownMinutes({ anyLiving: false, anyFailed: true }, config.pacing) * 60 * 1000
+      // 连败轮数沿用顺延（异常轮计 +1，冷却计算沿用指数退避）
+      const prevStreak = Number(pacing && pacing.failStreak) > 0 ? Number(pacing.failStreak) : 0
+      const failStreak = prevStreak + 1
+      const cooldownMs = decideCooldownMinutes({ anyLiving: false, anyFailed: true, failStreak }, config.pacing) * 60 * 1000
       await putStateDoc(PACING_DOC, {
         waitUntil: Date.now() + cooldownMs,
         lastRoundAt: Date.now(),
-        mode: 'error-backoff'
+        mode: 'error-backoff',
+        failStreak
       })
     } catch (e) {
       // 状态写入失败不影响返回
