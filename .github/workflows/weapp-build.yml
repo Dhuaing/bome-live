@@ -22,8 +22,8 @@ jobs:
       TCB_ENV_ID: bome-livedongyailongwang-d91c6e8
       SUBS_TEMPLATE_ID: N923NAse66knou-8SdrzLwYjQqtE5vVCoL3jqYn6aQo
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
         with:
           node-version: '22'
       - name: 安装依赖（webpack 版本冲突需 legacy-peer-deps）
