@@ -52,7 +52,7 @@ async function follow(coll, openid, uniqueId, params) {
 
   if (found) {
     // 更新时只写可变字段，不动 _id / _openid / createdAt
-    const { id, uniqueId: uid, createdAt, ...patch } = record
+    const { id: _id, uniqueId: _uid, createdAt: _createdAt, ...patch } = record
     await coll.doc(found._id).update({ data: patch })
     // 更新成功也必须返回 true：旧实现 return undefined，主流程会把
     // 「改名/换头像」当成「超出关注上限」，返回误导性错误

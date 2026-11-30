@@ -4,8 +4,6 @@
  * 坑 #11：git diff-tree 必须 -z（NUL 分隔不转义非 ASCII 路径），二进制读出再按 UTF-8 解析
  */
 const { execFileSync, spawnSync } = require('child_process');
-const fs = require('fs');
-const path = require('path');
 
 const REPO = 'Dhuaing/bome-live';
 const repoDir = process.argv[2] || 'D:\\小程序';

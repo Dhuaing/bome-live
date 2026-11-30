@@ -10,7 +10,6 @@ const { test } = require('node:test');
 const assert = require('node:assert');
 
 const {
-  SESSION_CHANGE_MIN_MS,
   SESSION_MERGE_MS,
   evaluate
 } = require('../cloudfunctions/_shared/watch-rules');

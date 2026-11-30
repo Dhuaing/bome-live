@@ -203,5 +203,5 @@ src/services/cloud.ts          传输层（Taro.cloud）
 npx tsc --noEmit       # 应为 0 错误
 npm test               # 单测（规则一致性 + 接口契约 + 云函数纯逻辑）
 npm run check:rules    # 生成物与规则源是否同步
-npx eslint src         # 建议接入 CI
+npm run lint           # src / config / cloudfunctions / scripts 全量 ESLint
 ```

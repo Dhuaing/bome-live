@@ -40,6 +40,7 @@ const CLIENT_ERROR_REPORT_AT = 3
 const CLIENT_ERROR_PREFIX = 'cerr__'
 
 const { readDocOrNull } = require('./_shared/state-doc')
+const { withTimeout } = require('./_shared/concurrency')
 
 /**
  * 读一条 watchState 文档（不存在 → null，其他读失败 → 抛错）。
@@ -55,8 +56,8 @@ async function recordIncident(entry) {
   const prev = await readStateDoc(INCIDENTS_DOC)
   const list = (prev && Array.isArray(prev.list)) ? prev.list : []
   const nextList = [entry, ...list].slice(0, MAX_INCIDENTS)
+  const patch = { list: nextList, updatedAt: entry.at }
   try {
-    const patch = { list: nextList, updatedAt: entry.at }
     if (prev) {
       await db.collection(STATE_COLLECTION).doc(INCIDENTS_DOC).update({ data: patch })
     } else {
@@ -64,9 +65,18 @@ async function recordIncident(entry) {
       await db.collection(STATE_COLLECTION).add({ data: { _id: INCIDENTS_DOC, ...patch } })
     }
   } catch (e) {
-    // 冲突：重读再写（尽力而为，不影响返回 summary）
+    // 冲突：重读最新列表再合并写回。
+    // 不能用上面的旧 patch 重试——那会把并发期间新增的事故覆盖掉。
     try {
-      await db.collection(STATE_COLLECTION).doc(INCIDENTS_DOC).update({ data: patch })
+      const latest = await readStateDoc(INCIDENTS_DOC)
+      const latestList = (latest && Array.isArray(latest.list)) ? latest.list : []
+      const merged = [entry, ...latestList].slice(0, MAX_INCIDENTS)
+      const retryPatch = { list: merged, updatedAt: entry.at }
+      const r = await db.collection(STATE_COLLECTION).doc(INCIDENTS_DOC).update({ data: retryPatch })
+      if (!r || !r.stats || r.stats.updated === 0) {
+        await db.collection(STATE_COLLECTION).add({ data: { _id: INCIDENTS_DOC, ...retryPatch } })
+      }
+      return merged
     } catch (e2) { /* 再失败就算了 */ }
   }
   return nextList
@@ -142,89 +152,175 @@ async function recordClientError(event) {
 /** 自愈动作：直接调一轮 watchLive 补位（冷启动失败/触发器失联都会被拉回） */
 async function healWatch() {
   try {
-    const r = await cloud.callFunction({ name: 'watchLive', data: {} })
+    // 补跑 watchLive 可能跑满 60s；给 guardian 留出写快照的时间
+    const r = await withTimeout(
+      cloud.callFunction({ name: 'watchLive', data: {} }),
+      25 * 1000,
+      'watchLive 补跑超时（>25s）'
+    )
     return { action: 'watchLive-recalled', result: r.result || null, ok: true }
   } catch (e) {
     return { action: 'watchLive-recalled', error: String(e && e.message || e).slice(0, 200), ok: false }
   }
 }
 
-exports.main = async (event = {}) => {
-  // 前端崩溃上报走独立入口（不参与自检流程）
-  if (event && event.action === 'clientError') return recordClientError(event)
+/**
+ * 读多份运维档案：单份读失败不阻断其他判断。
+ * 读失败 ≠ 文档不存在（坑 #18）：这里把失败如实收进 errors，
+ * 由调用方决定「不做基于该档的自愈」，而不是当成空档。
+ */
+async function readStateDocs(ids) {
+  const results = await Promise.allSettled(ids.map((id) => readStateDoc(id)))
+  const docs = {}
+  const errors = []
+  ids.forEach((id, i) => {
+    const r = results[i]
+    if (r.status === 'fulfilled') {
+      docs[id] = r.value
+    } else {
+      docs[id] = null
+      errors.push({ id, error: String((r.reason && r.reason.message) || r.reason).slice(0, 200) })
+    }
+  })
+  return { docs, errors }
+}
 
+/**
+ * 写自检快照。
+ * update 对不存在的文档是静默空操作（坑 #6）：updated=0 时再 add；
+ * 并发首建撞 _id 则回退 update。比「先读再决定」少一次读、也少一个竞态窗口。
+ */
+async function writeGuardianSnapshot(patch) {
+  const coll = db.collection(STATE_COLLECTION)
+  const r = await coll.doc(GUARDIAN_DOC).update({ data: patch })
+  if (r && r.stats && r.stats.updated > 0) return
+  try {
+    await coll.add({ data: { _id: GUARDIAN_DOC, ...patch } })
+  } catch (e) {
+    await coll.doc(GUARDIAN_DOC).update({ data: patch })
+  }
+}
+
+async function runGuardianCheck() {
   const at = Date.now()
-  const summary = { at, checked: [], incidents: [], healed: null }
+  const summary = { at, checked: [], incidents: [], healed: null, readErrors: [] }
 
-  const pacing = await readStateDoc('meta__pacing')
-  const metrics = await readStateDoc('meta__metrics')
-  const orphans = await readStateDoc('meta__orphans')
+  try {
+    const { docs, errors } = await readStateDocs(['meta__pacing', 'meta__metrics', 'meta__orphans'])
+    summary.readErrors = errors
+    if (errors.length) {
+      console.error('[guardian] 运维档案读取失败:', JSON.stringify(errors))
+      summary.incidents.push({
+        at, type: 'state-read-failed', level: 'warn',
+        detail: `运维档案读取失败：${errors.map((e) => e.id).join('、')}（本轮不做心跳自愈，避免误判）`
+      })
+    }
+    const pacing = docs['meta__pacing']
+    const metrics = docs['meta__metrics']
+    const orphans = docs['meta__orphans']
+    const failedIds = new Set(errors.map((e) => e.id))
 
-  // 1) 心跳年龄：watchLive 是否还在跑
-  const lastRound = Number(pacing && pacing.lastRoundAt) || 0
-  const ageMin = MathRoundVal((at - lastRound) / 60000)
-  summary.checked.push({ key: 'heartbeat-age-min', value: lastRound ? ageMin : 'never-run' })
-  if (!lastRound || ageMin > HEARTBEAT_STALE_MIN) {
-    summary.healed = await healWatch()
+    // 1) 心跳年龄：watchLive 是否还在跑。
+    // pacing 读失败时不做自愈——否则会把「数据库抖动」误判成「巡检停摆」，
+    // 进而反向补跑 watchLive，白烧调用。
+    if (failedIds.has('meta__pacing')) {
+      summary.checked.push({ key: 'heartbeat-age-min', value: 'read-failed' })
+    } else {
+      const lastRound = Number(pacing && pacing.lastRoundAt) || 0
+      const ageMin = MathRoundVal((at - lastRound) / 60000)
+      summary.checked.push({ key: 'heartbeat-age-min', value: lastRound ? ageMin : 'never-run' })
+      if (!lastRound || ageMin > HEARTBEAT_STALE_MIN) {
+        summary.healed = await healWatch()
+        summary.incidents.push({
+          at, type: 'heartbeat-stale', level: 'warn',
+          detail: `lastRoundAt 停摆 ${lastRound ? ageMin + ' 分钟' : '从未'}，已触发自动补跑`,
+          healed: summary.healed && summary.healed.ok === true
+        })
+      }
+    }
+
+    // 2) 查询连续失败指数退避是否已「卡在高位」
+    if (failedIds.has('meta__pacing')) {
+      summary.checked.push({ key: 'fail-streak', value: 'read-failed' })
+    } else {
+      const streak = Number(pacing && pacing.failStreak) > 0 ? Number(pacing.failStreak) : 0
+      summary.checked.push({ key: 'fail-streak', value: streak })
+      if (streak >= 5) {
+        summary.incidents.push({
+          at, type: 'fail-streak', level: 'warn',
+          detail: `连续 ${streak} 轮巡检失败，冷却已自动放大到 ${Number(pacing && pacing.waitUntil) > at ? (pacing && Math.round((Number(pacing.waitUntil) - at) / 60000)) : 0} 分钟——大概率抖音页面结构变更，需 AI/人接入修复`
+        })
+      }
+    }
+
+    // 3) 无主关注（坑 #9 同类）
+    if (failedIds.has('meta__orphans')) {
+      summary.checked.push({ key: 'orphans', value: 'read-failed' })
+    } else {
+      const orphanCount = Number(orphans && orphans.count) || 0
+      summary.checked.push({ key: 'orphans', value: orphanCount })
+      if (orphanCount > 0) {
+        const ids = (orphans && Array.isArray(orphans.uniqueIds)) ? orphans.uniqueIds : []
+        const more = orphans && orphans.sampled ? '（仅列样本）' : ''
+        summary.incidents.push({
+          at, type: 'orphans', level: 'info',
+          detail: `存在 ${orphanCount} 条无主关注（已自动跳过订阅）：${ids.join(', ')}${more}`
+        })
+      }
+    }
+
+    // 4) 巡检窗口的表现异常：推送数/失败数持续 >0 要看
+    if (!failedIds.has('meta__metrics') && metrics && metrics.pushed > 0 && metrics.failedStreams && metrics.failedStreams > 2) {
+      summary.incidents.push({
+        at, type: 'push-under-fail', level: 'info',
+        detail: `推送 ${metrics.pushed} 但失败 ${metrics.failedStreams} 主播——查是否抖音侧局部故障`
+      })
+    }
+  } catch (e) {
+    // 兜底：自检自身异常也要留下证据，绝不让 guardian 静默死掉
+    summary.fatal = true
+    summary.error = String((e && e.message) || e).slice(0, 200)
+    console.error('[guardian] 自检异常:', e)
     summary.incidents.push({
-      at, type: 'heartbeat-stale', level: 'warn',
-      detail: `lastRoundAt 停摆 ${lastRound ? ageMin + ' 分钟' : '从未'}，已触发自动补跑`,
-      healed: summary.healed && summary.healed.ok === true
+      at, type: 'guardian-error', level: 'error',
+      detail: `自检异常：${summary.error}`
     })
-  }
-
-  // 2) 查询连续失败指数退避是否已「卡在高位」
-  const streak = Number(pacing && pacing.failStreak) > 0 ? Number(pacing.failStreak) : 0
-  summary.checked.push({ key: 'fail-streak', value: streak })
-  if (streak >= 5) {
-    summary.incidents.push({
-      at, type: 'fail-streak', level: 'warn',
-      detail: `连续 ${streak} 轮巡检失败，冷却已自动放大到 ${Number(pacing && pacing.waitUntil) > at ? (pacing && Math.round((Number(pacing.waitUntil) - at) / 60000)) : 0} 分钟——大概率抖音页面结构变更，需 AI/人接入修复`
-    })
-  }
-
-  // 3) 无主关注（坑 #9 同类）
-  const orphanCount = Number(orphans && orphans.count) || 0
-  summary.checked.push({ key: 'orphans', value: orphanCount })
-  if (orphanCount > 0) {
-    const ids = (orphans && Array.isArray(orphans.uniqueIds)) ? orphans.uniqueIds : []
-    const more = orphans && orphans.sampled ? '（仅列样本）' : ''
-    summary.incidents.push({
-      at, type: 'orphans', level: 'info',
-      detail: `存在 ${orphanCount} 条无主关注（已自动跳过订阅）：${ids.join(', ')}${more}`
-    })
-  }
-
-  // 4) 巡检窗口的表现异常：推送数/失败数持续 >0 要看
-  if (metrics && metrics.pushed > 0 && metrics.failedStreams && metrics.failedStreams > 2) {
-    summary.incidents.push({
-      at, type: 'push-under-fail', level: 'info',
-      detail: `推送 ${metrics.pushed} 但失败 ${metrics.failedStreams} 主播——查是否抖音侧局部故障`
-    })
-  }
-
-  // 落地里：incidents 增补 + 自检快照（总是写 = 定时器存活证据之二）
-  if (summary.incidents.length > 0) {
+  } finally {
+    // 事故增补
     for (const inc of summary.incidents) {
       try {
         await recordIncident(inc)
       } catch (e) {
-        // 事故档读失败时如实记日志，但不让整次自检失败（快照还要写）
         console.error('[guardian] 写入事故档失败:', e.message, inc.type)
       }
     }
-  }
-  try {
-    const prev = await readStateDoc(GUARDIAN_DOC)
-    const patch = { at, summary: summary.checked, healed: summary.healed, incidentCount: summary.incidents.length }
-    if (prev) {
-      await db.collection(STATE_COLLECTION).doc(GUARDIAN_DOC).update({ data: patch })
-    } else {
-      await db.collection(STATE_COLLECTION).add({ data: { _id: GUARDIAN_DOC, ...patch } })
+    // 快照总是写：即使本轮异常，at 也要推进——它是「守护者还活着」的唯一证据。
+    // 写失败只能记日志（数据库整体不可用时也无力回天）。
+    try {
+      await writeGuardianSnapshot({
+        at: summary.at,
+        summary: summary.checked,
+        healed: summary.healed,
+        incidentCount: summary.incidents.length,
+        readErrors: summary.readErrors,
+        error: summary.error || ''
+      })
+    } catch (e) {
+      console.error('[guardian] 快照写入失败:', e.message)
     }
-  } catch (e) { /* 尽力而为 */ }
+  }
 
-  return { code: 0, message: 'guardian-check-done', data: summary }
+  return {
+    code: summary.fatal ? -1 : 0,
+    message: summary.fatal ? 'guardian-error' : 'guardian-check-done',
+    data: summary
+  }
+}
+
+exports.main = async (event = {}) => {
+  // 前端崩溃上报走独立入口（不参与自检流程）
+  if (event && event.action === 'clientError') return recordClientError(event)
+  return runGuardianCheck()
 }
 
 /** 四舍五入，undefined 安全 */

@@ -3,10 +3,22 @@ import TsconfigPathsPlugin from 'tsconfig-paths-webpack-plugin';
 import devConfig from './dev';
 import prodConfig from './prod';
 // https://taro-docs.jd.com/docs/next/config#defineconfig-辅助函数
-export default defineConfig<'webpack5'>(async (merge, { command, mode }) => {
+export default defineConfig<'webpack5'>(async (merge) => {
+  // 云环境 ID 必须显式提供（坑 #5）：这里不给默认值。
+  // 旧默认值是另一个已弃用环境，忘传 env 时会静默连错库、产物看起来还"构建成功"。
+  const envId = process.env.TCB_ENV_ID || '';
+  if (!envId) {
+    throw new Error(
+      '缺少 TCB_ENV_ID：构建前请设置云开发环境 ID（见 .env.example / AGENTS.md 构建 SOP）'
+    );
+  }
+  const gatewayHost =
+    process.env.TCB_GATEWAY_HOST ||
+    `${envId}-1488077222.ap-shanghai.app.tcloudbase.com`;
+
   const baseConfig: UserConfigExport<'webpack5'> = {
-    projectName: 'taro_template',
-    date: '2025-12-10',
+    projectName: 'bome-live',
+    date: '2026-11-30',
     designWidth: 375,
     deviceRatio: {
       640: 2.34 / 2,
@@ -22,13 +34,8 @@ export default defineConfig<'webpack5'>(async (merge, { command, mode }) => {
     // 必须在这里显式声明：webpack 只替换列出的键，
     // 未声明的 process.env.X 会原样进入产物，导致浏览器端 process is not defined。
     defineConstants: {
-      'process.env.TARO_APP_CLOUD_ENV_ID': JSON.stringify(
-        process.env.TCB_ENV_ID || 'bome-app-d6gb6gk0j89b15e5e'
-      ),
-      'process.env.TARO_APP_CLOUD_GATEWAY_HOST': JSON.stringify(
-        process.env.TCB_GATEWAY_HOST ||
-          `${process.env.TCB_ENV_ID || 'bome-app-d6gb6gk0j89b15e5e'}-1488077222.ap-shanghai.app.tcloudbase.com`
-      ),
+      'process.env.TARO_APP_CLOUD_ENV_ID': JSON.stringify(envId),
+      'process.env.TARO_APP_CLOUD_GATEWAY_HOST': JSON.stringify(gatewayHost),
       // 订阅消息模板 ID（见 docs/小程序注册与云开发迁移指引.md 第 7 步）
       // 留空表示未配置：前端据此隐藏「开启提醒」入口，不假装可用
       'process.env.TARO_APP_SUBS_TEMPLATE_ID': JSON.stringify(process.env.SUBS_TEMPLATE_ID || ''),
@@ -65,14 +72,6 @@ export default defineConfig<'webpack5'>(async (merge, { command, mode }) => {
       },
       webpackChain(chain) {
         chain.resolve.plugin('tsconfig-paths').use(TsconfigPathsPlugin);
-      },
-    },
-    rn: {
-      appName: 'taroDemo',
-      postcss: {
-        cssModules: {
-          enable: true,
-        },
       },
     },
   };
