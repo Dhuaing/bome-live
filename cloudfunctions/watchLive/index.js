@@ -26,6 +26,7 @@ const { decideCooldownMinutes } = require('./_shared/pacing')
 const { commitEvent } = require('./_shared/quota-ledger')
 const { decideGuardianHeal } = require('./_shared/watchdog')
 const { readDocOrNull } = require('./_shared/state-doc')
+const { mapLimit, withTimeout } = require('./_shared/concurrency')
 
 const FOLLOW_COLLECTION = 'follows'
 const STATE_COLLECTION = 'watchState'
@@ -59,6 +60,23 @@ const ALERT_COOLDOWN_MS = 60 * 60 * 1000
  * 而这份档案只用于「让人看见有人要修」，留样本 + 总数足够。
  */
 const ORPHAN_SAMPLE_MAX = 20
+/**
+ * 单轮巡检预算：函数 timeout 60s = 35s 预算 + 单查询 15s 硬超时 + 约 10s 收尾
+ * （写指标 / 释放锁 / 实例回收）。超预算时剩余主播不查询、未推送的订阅者
+ * 不处理，下一轮按旧状态重判续上。
+ */
+const ROUND_BUDGET_MS = 35 * 1000
+/**
+ * 主播查询并发度。串行在主播数多时会把单轮拖到超时（实例硬杀 → 丢状态）；
+ * 并发过高又容易触发抖音风控。4 路是吞吐与风险的折中。
+ */
+const STREAMER_CONCURRENCY = 4
+/**
+ * 单主播查询硬超时。getStreamerStatus 内部是「首页 cookie + 直播间页」
+ * 多次 HTTP，每层都有超时，叠加起来可能超过单轮预算；这里在外层封顶，
+ * 保证 35s 预算 + 15s 在途查询 + 收尾 < 60s 函数超时。
+ */
+const QUERY_TIMEOUT_MS = 15 * 1000
 
 /** 运行配置：模板 ID / 跳转路径 / 模板字段映射（获得模板后填 watch-config.json） */
 function loadWatchConfig() {
@@ -237,7 +255,12 @@ async function watchGuardian(now) {
   let ok = false
   let error = ''
   try {
-    const r = await cloud.callFunction({ name: 'guardian', data: {} })
+    // 补跑也要有硬上限：guardian 若卡住，不能把本轮巡检的 60s 预算一起吃光
+    const r = await withTimeout(
+      cloud.callFunction({ name: 'guardian', data: {} }),
+      20 * 1000,
+      'guardian 补跑超时（>20s）'
+    )
     ok = !!(r && r.result && r.result.code === 0)
     if (!ok) error = `guardian 返回 code=${r && r.result && r.result.code}`
   } catch (e) {
@@ -263,10 +286,14 @@ async function watchGuardian(now) {
  */
 async function queryStatus(uniqueId) {
   try {
-    const res = await cloud.callFunction({
-      name: 'getStreamerStatus',
-      data: { uniqueId }
-    })
+    const res = await withTimeout(
+      cloud.callFunction({
+        name: 'getStreamerStatus',
+        data: { uniqueId }
+      }),
+      QUERY_TIMEOUT_MS,
+      `查询超时（>${QUERY_TIMEOUT_MS / 1000}s）`
+    )
     const result = res.result
     if (!result || result.code !== 0 || !result.data) {
       return { ok: false, error: (result && result.message) || '查询失败：无数据' }
@@ -337,8 +364,11 @@ async function notifySubscribers(subscribers, templateId, page, data, miniprogra
 
 // ────────────────────────── 主流程 ──────────────────────────
 
-/** 一个主播的查询失败处理：累计计数并在阈值/冷却窗口内推告警 */
-async function handleStreamFailure(uniqueId, subscribers, error, config) {
+/**
+ * 一个主播的查询失败处理：累计计数并在阈值/冷却窗口内推告警。
+ * deadline 到点后跳过告警发送（下一轮会再判），但失败计数已经落库。
+ */
+async function handleStreamFailure(uniqueId, subscribers, error, config, deadline) {
   const docId = `fail__${uniqueId}`
   const prev = (await getStateDoc(docId)) || {}
   const failCount = (prev.failCount || 0) + 1
@@ -356,6 +386,10 @@ async function handleStreamFailure(uniqueId, subscribers, error, config) {
     failCount === FAIL_ALERT_THRESHOLD ||
     (failCount > FAIL_ALERT_THRESHOLD && failedAt - lastAlertAt > ALERT_COOLDOWN_MS)
   if (!shouldAlert) return
+  if (deadline && Date.now() >= deadline) {
+    console.warn(`[watchLive] 本轮预算用尽，${uniqueId} 的故障告警推迟到下一轮`)
+    return
+  }
 
   console.error(`[watchLive] ${uniqueId} 连续失败 ${failCount} 轮: ${error}`)
   // 专用告警模板优先；未配置时回退主开播模板（并换用主模板的字段映射）
@@ -384,11 +418,17 @@ async function handleStreamFailure(uniqueId, subscribers, error, config) {
 }
 
 /** 一个主播的查询成功处理：清失败计数，逐用户判定 + 推送 */
-async function handleStreamSuccess(uniqueId, subscribers, info, config, roundStartedAt) {
+async function handleStreamSuccess(uniqueId, subscribers, info, config, roundStartedAt, deadline) {
   await removeStateDoc(`fail__${uniqueId}`)
 
   let pushed = 0
   for (const openid of subscribers) {
+    // 预算用尽：剩余订阅者不写状态（保持旧 prev），下一轮按旧状态重判。
+    // 推送是 at-least-once 语义，宁可晚一轮也不在超时前仓促写半截状态。
+    if (deadline && Date.now() >= deadline) {
+      console.warn(`[watchLive] 本轮预算用尽，${uniqueId} 剩余订阅者下轮重试`)
+      break
+    }
     const docId = `${openid}__${uniqueId}`
     const prev = await getStateDoc(docId)
     const { next, notify, decision } = evaluate(prev, info)
@@ -511,9 +551,148 @@ exports.main = async () => {
   }
 }
 
-/** 一轮巡检主体（持锁成功后才会进来）：节奏门 → 巡检 → 自我调优 */
+/**
+ * 关注记录 → 按主播聚合的 openid 集合。
+ *
+ * 同一主播多个用户关注：查询一次、状态各判各的。
+ * 无主记录（_openid 缺失，坑 #9 同类）跳过——不生成 undefined__* 状态档，
+ * 但计数上报（meta__orphans），系统自己把坏数据点亮而不是埋着。
+ * Set 去重：同一用户对同一主播存在重复关注记录时（历史脏数据），
+ * 只巡检/推送一次——重复推送会双扣用户额度。
+ * String() 包裹：_openid 理论上可非字符串，后续 slice/拼接统一在此归一。
+ */
+function groupFollows(follows) {
+  const orphans = []
+  const byStreamer = new Map()
+  for (const f of follows) {
+    const id = f && f.uniqueId
+    if (!id) continue
+    if (!f._openid) {
+      orphans.push(id)
+      continue
+    }
+    const openid = String(f._openid)
+    if (!byStreamer.has(id)) byStreamer.set(id, new Set())
+    byStreamer.get(id).add(openid)
+  }
+  return { byStreamer, orphans }
+}
+
+/** 无主关注档案：只存样本，防单文档膨胀（坑 #18 延伸） */
+async function recordOrphans(orphans) {
+  console.error(`[watchLive] 发现 ${orphans.length} 条无主关注（_openid 缺失，跳过巡检订阅）: ${orphans.join(', ')}`)
+  await putStateDoc('meta__orphans', {
+    count: orphans.length,
+    uniqueIds: orphans.slice(0, ORPHAN_SAMPLE_MAX),
+    sampled: orphans.length > ORPHAN_SAMPLE_MAX,
+    lastSeenAt: Date.now()
+  })
+}
+
+/**
+ * 记一次主播级失败（含告警）。自身不抛错——单主播的落库异常不能
+ * 拖垮整轮并发任务，也不能让失败计数双写。
+ */
+async function recordStreamFailure(uniqueId, openids, error, config, deadline, stats) {
+  stats.failedStreams += 1
+  try {
+    await handleStreamFailure(uniqueId, openids, error, config, deadline)
+  } catch (e) {
+    console.error(`[watchLive] 失败计数落库异常 ${uniqueId}:`, e.message)
+  }
+}
+
+/**
+ * 有限并发巡检 + 轮级预算。
+ * deadline 到点后剩余主播只计入 skippedStreamers，不查询、不写状态，
+ * 下一轮按旧 prev 重判即可（不会漏推送，只是晚一轮）。
+ */
+async function inspectStreamers(byStreamer, config, roundStartedAt, deadline) {
+  const stats = { pushed: 0, failedStreams: 0, livingStreams: 0, skippedStreamers: 0 }
+  await mapLimit(Array.from(byStreamer.entries()), STREAMER_CONCURRENCY, async ([uniqueId, openidSet]) => {
+    if (Date.now() >= deadline) {
+      stats.skippedStreamers += 1
+      return
+    }
+    const openids = Array.from(openidSet)
+    try {
+      const q = await queryStatus(uniqueId)
+      if (!q.ok) {
+        await recordStreamFailure(uniqueId, openids, q.error, config, deadline, stats)
+        return
+      }
+      if (q.info && q.info.status === 'living') stats.livingStreams += 1
+      stats.pushed += await handleStreamSuccess(uniqueId, openids, q.info, config, roundStartedAt, deadline)
+    } catch (e) {
+      // 查询/判定/推送的意外异常：收敛到本主播，不让整轮 reject
+      console.error(`[watchLive] 主播 ${uniqueId} 处理异常:`, e && e.message)
+      await recordStreamFailure(uniqueId, openids, (e && e.message) || String(e), config, deadline, stats)
+    }
+  })
+  return stats
+}
+
+/** 落本轮结果：日志 + 下一轮冷却 + 运行指标 */
+async function finishRound({ config, roundStartedAt, followsCount, byStreamer, orphans, pacing, stats }) {
+  console.log(
+    `[watchLive] 本轮完成：主播 ${byStreamer.size} 个 / 用户记录 ${followsCount} 条，推送 ${stats.pushed} 条（roundAt=${roundStartedAt}）`
+  )
+
+  // 连败轮数计数：任何一轮没有失败就清零；持续失败时指数退避由 pacing 纯函数处理
+  const prevStreak = Number(pacing && pacing.failStreak) > 0 ? Number(pacing.failStreak) : 0
+  const failStreak = stats.failedStreams > 0 ? prevStreak + 1 : 0
+  let cooldownMinutes = decideCooldownMinutes(
+    { anyLiving: stats.livingStreams > 0, anyFailed: stats.failedStreams > 0, failStreak },
+    config.pacing
+  )
+  let mode = stats.failedStreams > 0 ? 'fail-backoff' : (stats.livingStreams > 0 ? 'active' : 'idle')
+
+  // 预算用尽 ≠ 空闲：按 active 节奏尽快续扫剩余主播，
+  // 否则 idle 的 2 分钟冷却会把「还没查完」拖成漏检。
+  if (stats.skippedStreamers > 0 && stats.failedStreams === 0) {
+    const resumeMinutes = Math.max(1, Number(config.pacing && config.pacing.activeMinutes) || 1)
+    cooldownMinutes = Math.min(cooldownMinutes, resumeMinutes)
+    mode = 'deadline-truncated'
+  }
+
+  await putStateDoc(PACING_DOC, {
+    waitUntil: Date.now() + cooldownMinutes * 60 * 1000,
+    lastRoundAt: Date.now(),
+    mode,
+    failStreak
+  })
+  await putStateDoc(METRICS_DOC, {
+    startedAt: roundStartedAt,
+    durationMs: Date.now() - roundStartedAt,
+    streamers: byStreamer.size,
+    records: followsCount,
+    pushed: stats.pushed,
+    failedStreams: stats.failedStreams,
+    livingStreams: stats.livingStreams,
+    // 本轮因预算用尽未巡检的主播数（>0 说明需要扩并发/拆轮）
+    skippedStreamers: stats.skippedStreamers,
+    // 无主关注自检（坑 #9 同类）：>0 时需要人工介入重绑/清理
+    orphans: orphans.length,
+    mode,
+    nextCooldownMinutes: cooldownMinutes
+  })
+
+  return {
+    code: 0,
+    message: 'success',
+    pushed: stats.pushed,
+    mode,
+    nextCooldownMinutes: cooldownMinutes,
+    orphans: orphans.length,
+    skippedStreamers: stats.skippedStreamers
+  }
+}
+
+/** 一轮巡检主体（持锁成功后才会进来）：看守 → 节奏门 → 巡检 → 自我调优 */
 async function runRound(config, roundStartedAt) {
-  // ── 看守 guardian：放在节奏门之前 ──
+  const deadline = roundStartedAt + ROUND_BUDGET_MS
+
+  // ── 1) 看守 guardian：放在节奏门之前 ──
   // 冷却期内也要检查，否则「巡检在正常跳轮 + guardian 已死」会互相掩盖。
   // 失败只记日志，不影响本轮巡检。
   try {
@@ -522,7 +701,7 @@ async function runRound(config, roundStartedAt) {
     console.warn('[watchLive] watchdog 检查失败（不影响巡检）:', e.message)
   }
 
-  // ── 节奏门：冷却期内只刷新心跳不巡检，省 QPS ──
+  // ── 2) 节奏门：冷却期内只刷新心跳不巡检，省 QPS ──
   // 注意：即使跳轮也必须写 PACING 文档——它是「定时器是否还活着」的心跳证据。
   // 读失败不降级成「没有冷却」（坑 #18）：那样每轮都会全量巡检、白烧调用量，
   // 异常应该抛给外层写 error-backoff，而不是被当成「第一次运行」。
@@ -537,6 +716,7 @@ async function runRound(config, roundStartedAt) {
     return { code: 0, message: 'pacing-skip', pushed: 0 }
   }
 
+  // ── 3) 拉取并分组 ──
   const follows = await listAllFollows()
   if (follows.length === 0) {
     // 空名单也进入冷却，空转每分钟查询集合没意义
@@ -550,83 +730,20 @@ async function runRound(config, roundStartedAt) {
     return { code: 0, message: 'empty', pushed: 0 }
   }
 
-  // 同一主播多个用户关注：查询一次、状态各判各的。
-  // 无主记录（_openid 缺失，坑 #9 同类）跳过——不生成 undefined__* 状态档，
-  // 但计数上报（meta__orphans），系统自己把坏数据点亮而不是埋着。
-  // Set 去重：同一用户对同一主播存在重复关注记录时（历史脏数据），
-  // 只巡检/推送一次——重复推送会双扣用户额度。
-  // String() 包裹：_openid 理论上可非字符串，后续 slice/拼接统一在此归一。
-  const orphans = []
-  const byStreamer = new Map()
-  for (const f of follows) {
-    const id = f && f.uniqueId
-    if (!id) continue
-    if (!f._openid) {
-      orphans.push(id)
-      continue
-    }
-    const openid = String(f._openid)
-    if (!byStreamer.has(id)) byStreamer.set(id, new Set())
-    byStreamer.get(id).add(openid)
-  }
-  if (orphans.length > 0) {
-    console.error(`[watchLive] 发现 ${orphans.length} 条无主关注（_openid 缺失，跳过巡检订阅）: ${orphans.join(', ')}`)
-    // 只存样本：全量 uniqueId 写单文档会随脏数据增长撞体积上限（坑 #18 延伸）
-    await putStateDoc('meta__orphans', {
-      count: orphans.length,
-      uniqueIds: orphans.slice(0, ORPHAN_SAMPLE_MAX),
-      sampled: orphans.length > ORPHAN_SAMPLE_MAX,
-      lastSeenAt: Date.now()
-    })
-  }
+  const { byStreamer, orphans } = groupFollows(follows)
+  if (orphans.length > 0) await recordOrphans(orphans)
 
-  let pushed = 0
-  let failedStreams = 0
-  let livingStreams = 0
-  for (const [uniqueId, openidSet] of byStreamer) {
-    const openids = Array.from(openidSet)
-    const q = await queryStatus(uniqueId)
-    if (!q.ok) {
-      failedStreams += 1
-      await handleStreamFailure(uniqueId, openids, q.error, config)
-      continue
-    }
-    if (q.info && q.info.status === 'living') livingStreams += 1
-    pushed += await handleStreamSuccess(uniqueId, openids, q.info, config, roundStartedAt)
-  }
+  // ── 4) 查询 + 判定（有限并发 + 轮级 deadline） ──
+  const stats = await inspectStreamers(byStreamer, config, roundStartedAt, deadline)
 
-  console.log(
-    `[watchLive] 本轮完成：主播 ${byStreamer.size} 个 / 用户记录 ${follows.length} 条，推送 ${pushed} 条（roundAt=${roundStartedAt}）`
-  )
-
-  // ── 自我调优：按本轮结果写下一轮冷却 + 落本轮指标 ──
-  // 连败轮数计数：任何一轮没有失败就清零；持续失败时指数退避由 pacing 纯函数处理
-  const prevStreak = Number(pacing && pacing.failStreak) > 0 ? Number(pacing.failStreak) : 0
-  const failStreak = failedStreams > 0 ? prevStreak + 1 : 0
-  const cooldownMinutes = decideCooldownMinutes(
-    { anyLiving: livingStreams > 0, anyFailed: failedStreams > 0, failStreak },
-    config.pacing
-  )
-  const mode = failedStreams > 0 ? 'fail-backoff' : (livingStreams > 0 ? 'active' : 'idle')
-  await putStateDoc(PACING_DOC, {
-    waitUntil: Date.now() + cooldownMinutes * 60 * 1000,
-    lastRoundAt: Date.now(),
-    mode,
-    failStreak
+  // ── 5) 落结果并自我调优 ──
+  return finishRound({
+    config,
+    roundStartedAt,
+    followsCount: follows.length,
+    byStreamer,
+    orphans,
+    pacing,
+    stats
   })
-  await putStateDoc(METRICS_DOC, {
-    startedAt: roundStartedAt,
-    durationMs: Date.now() - roundStartedAt,
-    streamers: byStreamer.size,
-    records: follows.length,
-    pushed,
-    failedStreams,
-    livingStreams,
-    // 无主关注自检（坑 #9 同类）：>0 时需要人工介入重绑/清理
-    orphans: orphans.length,
-    mode,
-    nextCooldownMinutes: cooldownMinutes
-  })
-
-  return { code: 0, message: 'success', pushed, mode, nextCooldownMinutes: cooldownMinutes, orphans: orphans.length }
 }

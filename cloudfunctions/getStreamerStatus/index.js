@@ -247,6 +247,19 @@ async function queryByUniqueId(uniqueId) {
 const { parseParams } = require('./_shared/parseParams')
 // room.status 归一规则（未知状态码抛错，见 _shared/douyin.js）
 const { classifyRoomStatus } = require('./_shared/douyin')
+// 进程内限流（纯逻辑，见 _shared/rate-limit.js）
+const { createRateLimiter } = require('./_shared/rate-limit')
+
+/**
+ * 防刷：单用户 240/min、单实例 600/min。
+ * 正常重度用户（50 关注 × 3 个 tab 页 + 下拉刷新）峰值约 200/min，留了余量；
+ * 服务端调用（watchLive 巡检）没有 OPENID，限流器自动放行。
+ */
+const rateLimiter = createRateLimiter({
+  windowMs: 60 * 1000,
+  perUserMax: 240,
+  perInstanceMax: 600
+})
 
 /**
  * 结果缓存：同一 uniqueId 在 TTL 内复用上次抓取结果。
@@ -283,6 +296,17 @@ function setCached(uniqueId, info) {
 
 exports.main = async (event) => {
   try {
+    // 限流放在参数校验之前：恶意枚举 uniqueId 的无效请求也要被计数
+    const { OPENID } = cloud.getWXContext()
+    const verdict = rateLimiter.check(OPENID)
+    if (verdict.limited) {
+      const retrySec = Math.max(1, Math.ceil((verdict.retryAfterMs || 0) / 1000))
+      console.warn(
+        `[dy] 限流 scope=${verdict.scope} user=${OPENID ? OPENID.slice(0, 6) + '…' : '(server)'} retry=${retrySec}s`
+      )
+      return { code: -1, message: `请求过于频繁，请 ${retrySec} 秒后再试`, data: null }
+    }
+
     const { streamerId, uniqueId: inputUniqueId } = parseParams(event, ['streamerId', 'uniqueId'])
 
     // 支持直接传入抖音号查询；否则按内置映射表查询

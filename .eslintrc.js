@@ -47,13 +47,28 @@ module.exports = {
   },
   overrides: [
     {
-      // Node 脚本运行在完整 Node 环境，不受小程序限制
-      files: ['scripts/**/*.js', 'cloudfunctions/**/*.js', 'config/**/*.ts'],
+      // Node 脚本 / 云函数运行在完整 Node 环境，不受小程序限制
+      files: ['scripts/**/*.js', 'cloudfunctions/**/*.js'],
+      parserOptions: { sourceType: 'script' },
       rules: {
         'no-restricted-globals': 'off',
         '@typescript-eslint/no-var-requires': 'off'
       }
+    },
+    {
+      // Taro 构建配置是 ESM + Node 环境
+      files: ['config/**/*.ts'],
+      rules: {
+        'no-restricted-globals': 'off'
+      }
     }
   ],
-  ignorePatterns: ['node_modules/', 'dist/', 'dist-weapp/', '.swc/', '*.js']
+  // 各云函数目录下的 _shared 是 sync 生成的副本，只 lint 源目录
+  ignorePatterns: [
+    'node_modules/',
+    'dist/',
+    'dist-weapp/',
+    '.swc/',
+    'cloudfunctions/*/_shared/'
+  ]
 };

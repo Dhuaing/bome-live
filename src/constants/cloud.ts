@@ -13,11 +13,12 @@
  * 会原样保留到产物里，运行时因 `process` 不存在而白屏。
  */
 
-/** 云开发环境 ID（编译期由 defineConstants 注入；默认值=线上真实环境，防忘传 env 时连旧环境——坑 #5 根治） */
-export const CLOUD_ENV_ID: string =
-  process.env.TARO_APP_CLOUD_ENV_ID || 'bome-livedongyailongwang-d91c6e8';
+/**
+ * 云开发环境 ID（编译期由 defineConstants 注入）。
+ * 不再给默认值：config/index.ts 在缺少 TCB_ENV_ID 时直接让构建失败，
+ * 避免「忘了传 env → 静默连到作者环境」的坑（坑 #5）。
+ */
+export const CLOUD_ENV_ID: string = process.env.TARO_APP_CLOUD_ENV_ID || '';
 
 /** 云函数 HTTP 网关域名（Node 侧脚本直连用；小程序端不经此，走 Taro.cloud） */
-export const CLOUD_GATEWAY_HOST: string =
-  process.env.TARO_APP_CLOUD_GATEWAY_HOST ||
-  `${CLOUD_ENV_ID}-1488077222.ap-shanghai.app.tcloudbase.com`;
+export const CLOUD_GATEWAY_HOST: string = process.env.TARO_APP_CLOUD_GATEWAY_HOST || '';

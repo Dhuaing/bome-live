@@ -88,6 +88,10 @@ node scripts/watch-live.js --reset
 
 | # | 坑 | 症状 | 解法/要点 |
 |---|---|---|---|
+| 26 | **构建环境默认值＝静默连错环境** | `config/index.ts` 曾硬编码 `bome-app-*` 旧环境；忘传 `TCB_ENV_ID` 时构建「成功」但产物连到废弃库，只有 doctor 事后才发现 | 构建期强制 `TCB_ENV_ID`：缺失直接抛错（`config/index.ts`）；`src/constants/cloud.ts` 不再给默认值。无 env 的 `npm run build:weapp` 必须失败，CI 显式传 env |
+| 25 | **巡检串行 + 无轮级预算＝主播一多必超时** | 单轮逐个查主播、逐个推订阅者，主播数增长后超过 60s 函数超时，实例被硬杀 → 锁过期、状态不落、推送丢失 | `_shared/concurrency.js`：`mapLimit` 限并发 4、`withTimeout` 给单查询 15s 硬超时；`ROUND_BUDGET_MS=35s`，到点剩余主播计入 `skippedStreamers` 下一轮续扫；`meta__metrics` 新增 skippedStreamers，pacing mode=`deadline-truncated` |
+| 24 | **后端长期不在 lint 范围内＝真 bug 藏了半年** | `.eslintrc` 的 `ignorePatterns` 含 `*.js`，lint 脚本只跑 `src`；`guardian.recordIncident` 的 `patch` 在 catch 里越界（ReferenceError 被内层 catch 吞掉，事故重试写入一直静默失败） | lint 扩到 `src config cloudfunctions scripts`；去掉 `*.js` ignore，仅忽略各函数 `_shared` 副本；JS override 用 `sourceType:'script'`。扩面当天即抓出 guardian 越界并修复 |
+| 23 | **云函数查询无用户级限流＝可枚举 uniqueId 刷调用/触发抖音风控** | `getStreamerStatus` 接受任意 uniqueId，每次触发两次外网抓取；同一用户可绕过前端缓存直接调用，刷云调用量并把出口 IP 打进抖音风控 | `_shared/rate-limit.js` 滑动窗口：单用户 240/min、单实例 600/min；无 OPENID 的服务端调用（watchLive）放行不计数；超限返回 code -1，由前端沿用旧状态 |
 | 22 | **前端状态表整表替换＝一次弱网把在播主播演成「未开播」** | `fetchStatuses` 只返回查询成功的主播；`useStatusMap` 若 `setStatuses(整表)`，失败项会从状态表消失，`mergeStreamer` 回落 `status:'offline'`，卡片从「正在直播」闪回「暂未开播」，首页主打卡片也会跳走 | `setStatuses` 改增量合并 + 按当前关注集合裁剪：`fresh[id] || prev[id]`，失败项沿用上一轮；已取关的 id 清掉防累积。状态「未知」时保留旧值，而不是伪造离线 |
 | 21 | **告警模板留空/字段错配＝故障告警静默失效** | `alertTemplateId:""` 时 `sendSubs` 直接返回 `CONFIG`，README 宣称的「连续失败 ≥3 轮告警」从未发出；直接复用主模板又会因 `alertKeys`（thing1/time2）与主模板字段（thing1/thing2/time3/thing4）错配报 47003 | `_shared/notify-data.js` 的 `buildAlertDataWithFallback`：专用模板优先，缺失时回退主模板**并换用主模板 keys**；watchLive 发送后无论是否有人收到都写 `lastAlertAt` 冷却（43101 是常态，不写会每轮空刷 openapi）。单测钉死两种映射（scripts/notify-data.test.js） |
 | 20 | **未知 room.status 静默归一成 offline＝抖音改版时全站静默失效** | 旧逻辑 `room.status === 2` 判直播，其余全是 offline；抖音换状态码后查询全部「成功」、全员离线、失败计数不涨、告警不响——比解析抛错更危险 | `_shared/douyin.js` 的 `classifyRoomStatus` 只认 2（living）/4（offline），未知值/缺失值一律抛错，交给 watchLive 的失败计数→告警链路暴露。单测 scripts/douyin-status.test.js |
