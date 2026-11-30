@@ -41,6 +41,7 @@ const CLIENT_ERROR_PREFIX = 'cerr__'
 
 const { readDocOrNull } = require('./_shared/state-doc')
 const { withTimeout } = require('./_shared/concurrency')
+const { isDuplicateIncident } = require('./_shared/incidents')
 
 /**
  * 读一条 watchState 文档（不存在 → null，其他读失败 → 抛错）。
@@ -51,12 +52,19 @@ async function readStateDoc(docId) {
   return readDocOrNull(db, STATE_COLLECTION, docId)
 }
 
-/** 事故追加（prepend) + 封口长度 */
+/**
+ * 事故追加（prepend) + 封口长度。
+ * entry 可带 dedupeMs：同类型、未办且在窗口内的事故不重复追加，
+ * 防持续性异常把 50 条上限刷满、挤掉真正的新事故。
+ */
 async function recordIncident(entry) {
   const prev = await readStateDoc(INCIDENTS_DOC)
   const list = (prev && Array.isArray(prev.list)) ? prev.list : []
-  const nextList = [entry, ...list].slice(0, MAX_INCIDENTS)
-  const patch = { list: nextList, updatedAt: entry.at }
+  if (isDuplicateIncident(list, entry, entry.at)) return list
+  // dedupeMs 只是去重策略，不落库
+  const { dedupeMs: _dedupeMs, ...stored } = entry
+  const nextList = [stored, ...list].slice(0, MAX_INCIDENTS)
+  const patch = { list: nextList, updatedAt: stored.at }
   try {
     if (prev) {
       await db.collection(STATE_COLLECTION).doc(INCIDENTS_DOC).update({ data: patch })
@@ -70,8 +78,9 @@ async function recordIncident(entry) {
     try {
       const latest = await readStateDoc(INCIDENTS_DOC)
       const latestList = (latest && Array.isArray(latest.list)) ? latest.list : []
-      const merged = [entry, ...latestList].slice(0, MAX_INCIDENTS)
-      const retryPatch = { list: merged, updatedAt: entry.at }
+      if (isDuplicateIncident(latestList, entry, entry.at)) return latestList
+      const merged = [stored, ...latestList].slice(0, MAX_INCIDENTS)
+      const retryPatch = { list: merged, updatedAt: stored.at }
       const r = await db.collection(STATE_COLLECTION).doc(INCIDENTS_DOC).update({ data: retryPatch })
       if (!r || !r.stats || r.stats.updated === 0) {
         await db.collection(STATE_COLLECTION).add({ data: { _id: INCIDENTS_DOC, ...retryPatch } })
@@ -201,6 +210,85 @@ async function writeGuardianSnapshot(patch) {
   }
 }
 
+/**
+ * 1) 心跳年龄：watchLive 是否还在跑。
+ * pacing 读失败时不做自愈——否则会把「数据库抖动」误判成「巡检停摆」，
+ * 进而反向补跑 watchLive，白烧调用。
+ */
+async function checkHeartbeat({ at, pacing, readable, summary }) {
+  if (!readable) {
+    summary.checked.push({ key: 'heartbeat-age-min', value: 'read-failed' })
+    return
+  }
+  const lastRound = Number(pacing && pacing.lastRoundAt) || 0
+  const ageMin = MathRoundVal((at - lastRound) / 60000)
+  summary.checked.push({ key: 'heartbeat-age-min', value: lastRound ? ageMin : 'never-run' })
+  if (!lastRound || ageMin > HEARTBEAT_STALE_MIN) {
+    summary.healed = await healWatch()
+    summary.incidents.push({
+      at, type: 'heartbeat-stale', level: 'warn',
+      detail: `lastRoundAt 停摆 ${lastRound ? ageMin + ' 分钟' : '从未'}，已触发自动补跑`,
+      healed: summary.healed && summary.healed.ok === true
+    })
+  }
+}
+
+/** 2) 查询连续失败指数退避是否已「卡在高位」 */
+function checkFailStreak({ at, pacing, readable, summary }) {
+  if (!readable) {
+    summary.checked.push({ key: 'fail-streak', value: 'read-failed' })
+    return
+  }
+  const streak = Number(pacing && pacing.failStreak) > 0 ? Number(pacing.failStreak) : 0
+  summary.checked.push({ key: 'fail-streak', value: streak })
+  if (streak >= 5) {
+    summary.incidents.push({
+      at, type: 'fail-streak', level: 'warn',
+      detail: `连续 ${streak} 轮巡检失败，冷却已自动放大到 ${Number(pacing && pacing.waitUntil) > at ? (pacing && Math.round((Number(pacing.waitUntil) - at) / 60000)) : 0} 分钟——大概率抖音页面结构变更，需 AI/人接入修复`
+    })
+  }
+}
+
+/** 3) 无主关注（坑 #9 同类） */
+function checkOrphans({ at, orphans, readable, summary }) {
+  if (!readable) {
+    summary.checked.push({ key: 'orphans', value: 'read-failed' })
+    return
+  }
+  const orphanCount = Number(orphans && orphans.count) || 0
+  summary.checked.push({ key: 'orphans', value: orphanCount })
+  if (orphanCount > 0) {
+    const ids = (orphans && Array.isArray(orphans.uniqueIds)) ? orphans.uniqueIds : []
+    const more = orphans && orphans.sampled ? '（仅列样本）' : ''
+    summary.incidents.push({
+      at, type: 'orphans', level: 'info',
+      detail: `存在 ${orphanCount} 条无主关注（已自动跳过订阅）：${ids.join(', ')}${more}`
+    })
+  }
+}
+
+/**
+ * 4) 巡检表现：推送/失败异常 + 预算截断。
+ * 截断事故按 24h 去重——主播数增长是持续状态，不必每轮刷新一条。
+ */
+function checkMetrics({ at, metrics, readable, summary }) {
+  if (!readable || !metrics) return
+  if (metrics.pushed > 0 && metrics.failedStreams && metrics.failedStreams > 2) {
+    summary.incidents.push({
+      at, type: 'push-under-fail', level: 'info',
+      detail: `推送 ${metrics.pushed} 但失败 ${metrics.failedStreams} 主播——查是否抖音侧局部故障`
+    })
+  }
+  const skipped = Number(metrics.skippedStreamers) || 0
+  if (skipped > 0) {
+    summary.incidents.push({
+      at, type: 'round-truncated', level: 'warn',
+      detail: `上一轮巡检预算用尽，跳过 ${skipped}/${Number(metrics.streamers) || 0} 个主播——需评估并发度或拆轮`,
+      dedupeMs: 24 * 60 * 60 * 1000
+    })
+  }
+}
+
 async function runGuardianCheck() {
   const at = Date.now()
   const summary = { at, checked: [], incidents: [], healed: null, readErrors: [] }
@@ -215,67 +303,12 @@ async function runGuardianCheck() {
         detail: `运维档案读取失败：${errors.map((e) => e.id).join('、')}（本轮不做心跳自愈，避免误判）`
       })
     }
-    const pacing = docs['meta__pacing']
-    const metrics = docs['meta__metrics']
-    const orphans = docs['meta__orphans']
     const failedIds = new Set(errors.map((e) => e.id))
-
-    // 1) 心跳年龄：watchLive 是否还在跑。
-    // pacing 读失败时不做自愈——否则会把「数据库抖动」误判成「巡检停摆」，
-    // 进而反向补跑 watchLive，白烧调用。
-    if (failedIds.has('meta__pacing')) {
-      summary.checked.push({ key: 'heartbeat-age-min', value: 'read-failed' })
-    } else {
-      const lastRound = Number(pacing && pacing.lastRoundAt) || 0
-      const ageMin = MathRoundVal((at - lastRound) / 60000)
-      summary.checked.push({ key: 'heartbeat-age-min', value: lastRound ? ageMin : 'never-run' })
-      if (!lastRound || ageMin > HEARTBEAT_STALE_MIN) {
-        summary.healed = await healWatch()
-        summary.incidents.push({
-          at, type: 'heartbeat-stale', level: 'warn',
-          detail: `lastRoundAt 停摆 ${lastRound ? ageMin + ' 分钟' : '从未'}，已触发自动补跑`,
-          healed: summary.healed && summary.healed.ok === true
-        })
-      }
-    }
-
-    // 2) 查询连续失败指数退避是否已「卡在高位」
-    if (failedIds.has('meta__pacing')) {
-      summary.checked.push({ key: 'fail-streak', value: 'read-failed' })
-    } else {
-      const streak = Number(pacing && pacing.failStreak) > 0 ? Number(pacing.failStreak) : 0
-      summary.checked.push({ key: 'fail-streak', value: streak })
-      if (streak >= 5) {
-        summary.incidents.push({
-          at, type: 'fail-streak', level: 'warn',
-          detail: `连续 ${streak} 轮巡检失败，冷却已自动放大到 ${Number(pacing && pacing.waitUntil) > at ? (pacing && Math.round((Number(pacing.waitUntil) - at) / 60000)) : 0} 分钟——大概率抖音页面结构变更，需 AI/人接入修复`
-        })
-      }
-    }
-
-    // 3) 无主关注（坑 #9 同类）
-    if (failedIds.has('meta__orphans')) {
-      summary.checked.push({ key: 'orphans', value: 'read-failed' })
-    } else {
-      const orphanCount = Number(orphans && orphans.count) || 0
-      summary.checked.push({ key: 'orphans', value: orphanCount })
-      if (orphanCount > 0) {
-        const ids = (orphans && Array.isArray(orphans.uniqueIds)) ? orphans.uniqueIds : []
-        const more = orphans && orphans.sampled ? '（仅列样本）' : ''
-        summary.incidents.push({
-          at, type: 'orphans', level: 'info',
-          detail: `存在 ${orphanCount} 条无主关注（已自动跳过订阅）：${ids.join(', ')}${more}`
-        })
-      }
-    }
-
-    // 4) 巡检窗口的表现异常：推送数/失败数持续 >0 要看
-    if (!failedIds.has('meta__metrics') && metrics && metrics.pushed > 0 && metrics.failedStreams && metrics.failedStreams > 2) {
-      summary.incidents.push({
-        at, type: 'push-under-fail', level: 'info',
-        detail: `推送 ${metrics.pushed} 但失败 ${metrics.failedStreams} 主播——查是否抖音侧局部故障`
-      })
-    }
+    const ctx = { at, summary }
+    await checkHeartbeat({ ...ctx, pacing: docs['meta__pacing'], readable: !failedIds.has('meta__pacing') })
+    checkFailStreak({ ...ctx, pacing: docs['meta__pacing'], readable: !failedIds.has('meta__pacing') })
+    checkOrphans({ ...ctx, orphans: docs['meta__orphans'], readable: !failedIds.has('meta__orphans') })
+    checkMetrics({ ...ctx, metrics: docs['meta__metrics'], readable: !failedIds.has('meta__metrics') })
   } catch (e) {
     // 兜底：自检自身异常也要留下证据，绝不让 guardian 静默死掉
     summary.fatal = true

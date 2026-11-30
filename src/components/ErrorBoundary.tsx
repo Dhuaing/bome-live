@@ -10,7 +10,12 @@ interface ErrorBoundaryProps {
 
 interface ErrorBoundaryState {
   hasError: boolean;
+  /** 已重试次数：确定性渲染错误重挂会立刻复崩，必须有上限 */
+  retryCount: number;
 }
+
+/** 最多重试 2 次，之后只保留「回首页」出口 */
+const MAX_RETRIES = 2;
 
 /**
  * 全局渲染容灾：任何页面组件抛错时兜住渲染树，不再整页白屏。
@@ -23,9 +28,9 @@ interface ErrorBoundaryState {
  *     除 console 外仍不赌日志，可观测层后续可接上报）
  */
 export class ErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoundaryState> {
-  state: ErrorBoundaryState = { hasError: false };
+  state: ErrorBoundaryState = { hasError: false, retryCount: 0 };
 
-  static getDerivedStateFromError(): ErrorBoundaryState {
+  static getDerivedStateFromError(): Partial<ErrorBoundaryState> {
     return { hasError: true };
   }
 
@@ -35,29 +40,40 @@ export class ErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoun
     reportClientError('render', error);
   }
 
-  /** 重试：清错误态 + 触发一次整页刷新（关注列表等数据走 store refetch） */
+  /**
+   * 重试：清错误态重挂 children。
+   * 确定性渲染错误会立刻再次崩溃，所以记录次数并在上限后收起重试按钮。
+   */
   handleRetry = () => {
-    this.setState({ hasError: false });
-    // 回到首页再回来不现实（tabBar 页面特殊）；保守做法是让 store 全量重拉
-    // 这里仅重挂 children —— 数据层自身有轮询与 onShow 刷新兜底
+    if (this.state.retryCount >= MAX_RETRIES) return;
+    this.setState((s) => ({ hasError: false, retryCount: s.retryCount + 1 }));
   };
 
+  /** 回首页同时重置重试计数，给页面一次全新机会 */
   handleBackHome = () => {
+    this.setState({ hasError: false, retryCount: 0 });
     Taro.switchTab({ url: '/pages/home/index' });
   };
 
   render() {
     if (!this.state.hasError) return this.props.children;
+    const exhausted = this.state.retryCount >= MAX_RETRIES;
     return (
       <View className={styles.page}>
         <View className={styles.card}>
           <Text className={styles.icon}>🛠️</Text>
           <Text className={styles.title}>页面出了点小问题</Text>
-          <Text className={styles.desc}>数据不会丢，点下面再试一次</Text>
+          <Text className={styles.desc}>
+            {exhausted
+              ? '多次重试仍未恢复，先回首页再试'
+              : `数据不会丢，点下面再试一次（已重试 ${this.state.retryCount}/${MAX_RETRIES}）`}
+          </Text>
           <View className={styles.actions}>
-            <View className={styles.primaryBtn} hoverStayTime={80} onClick={this.handleRetry}>
-              重试
-            </View>
+            {!exhausted && (
+              <View className={styles.primaryBtn} hoverStayTime={80} onClick={this.handleRetry}>
+                重试
+              </View>
+            )}
             <View className={styles.secondaryBtn} hoverStayTime={80} onClick={this.handleBackHome}>
               回首页
             </View>

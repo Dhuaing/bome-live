@@ -1,6 +1,7 @@
 import { useCallback, useMemo, useRef, useState } from 'react';
 import { clearLiveStatusCache, primeLiveStatus } from '@/services/liveStatusCache';
 import { fetchStatuses } from './fetchStatuses';
+import { mergeStatusSnapshot, type StatusSnapshot } from './statusMapMerge';
 import type { LiveStatusResult } from '@/services/streamer';
 
 interface UseStatusMapResult {
@@ -26,7 +27,8 @@ interface UseStatusMapResult {
  * 不关心关注列表从哪来、也不关心列表怎么排序渲染。
  */
 export function useStatusMap(uniqueIdsKey: string): UseStatusMapResult {
-  const [statuses, setStatuses] = useState<Record<string, LiveStatusResult>>({});
+  // 状态与「最近成功时间」放在同一快照里，保证两者永远一致
+  const [snapshot, setSnapshot] = useState<StatusSnapshot>({ statuses: {}, lastGoodAt: {} });
   const [loading, setLoading] = useState(true);
   const [refreshKey, setRefreshKey] = useState(0);
 
@@ -39,18 +41,12 @@ export function useStatusMap(uniqueIdsKey: string): UseStatusMapResult {
       const ids = uniqueIdsKey ? uniqueIdsKey.split(',') : [];
       try {
         const fresh = await fetchStatuses(ids);
-        // 增量合并 + 按当前关注集合裁剪：
-        // - fetchStatuses 只返回成功的那部分，整表替换会把本轮失败的主播
-        //   状态抹掉，卡片从「正在直播」闪回「暂未开播」；合并后失败项沿用上一轮。
-        // - 已取关的主播从状态表移除，避免旧状态随会话无限累积。
-        setStatuses((prev) => {
-          const next: Record<string, LiveStatusResult> = {};
-          for (const id of ids) {
-            const known = fresh[id] || prev[id];
-            if (known) next[id] = known;
-          }
-          return next;
-        });
+        // 增量合并 + 陈旧窗口 + 按关注集合裁剪，规则见 statusMapMerge.ts：
+        // - 弱网单次失败：5 分钟内沿用上一轮，避免「正在直播」闪成「未开播」
+        // - 持续失败超过 5 分钟：回落到 offline，避免一直误显在播
+        // - 已取关的主播：从状态表清掉，避免会话内累积
+        const now = Date.now();
+        setSnapshot((prev) => mergeStatusSnapshot(ids, prev, fresh, now));
       } finally {
         // fetchStatuses 约定不抛错，但兜底保证 loading 一定结束，
         // 否则页面会永远停在「加载中…」（错误由 usePolling 记录）。
@@ -63,7 +59,10 @@ export function useStatusMap(uniqueIdsKey: string): UseStatusMapResult {
 
   const setOne = useCallback((uniqueId: string, result: LiveStatusResult) => {
     primeLiveStatus(uniqueId, result);
-    setStatuses((prev) => ({ ...prev, [uniqueId]: result }));
+    setSnapshot((prev) => ({
+      statuses: { ...prev.statuses, [uniqueId]: result },
+      lastGoodAt: { ...prev.lastGoodAt, [uniqueId]: Date.now() }
+    }));
   }, []);
 
   const requestRefresh = useCallback(() => {
@@ -74,7 +73,7 @@ export function useStatusMap(uniqueIdsKey: string): UseStatusMapResult {
 
   return useMemo(
     () => ({
-      statuses,
+      statuses: snapshot.statuses,
       loading,
       load,
       setOne,
@@ -82,6 +81,6 @@ export function useStatusMap(uniqueIdsKey: string): UseStatusMapResult {
       refreshKey,
       hasLoaded: loadedRef.current
     }),
-    [statuses, loading, load, setOne, requestRefresh, refreshKey]
+    [snapshot, loading, load, setOne, requestRefresh, refreshKey]
   );
 }
