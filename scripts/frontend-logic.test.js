@@ -11,6 +11,7 @@ const { test } = require('node:test');
 const assert = require('node:assert');
 
 const { mergeStreamer, mergeStreamerList, toUniqueIds } = require('../src/hooks/streamerMerge');
+const { mergeStatusSnapshot, STATUS_STALE_MS } = require('../src/hooks/statusMapMerge');
 const { formatCount, formatDuration, formatMinutes } = require('../src/utils/time');
 const { describeQuota } = require('../src/utils/quota');
 
@@ -131,4 +132,54 @@ test('describeQuota：非法/负数一律按 0，绝不让用户误以为有额�
   assert.deepStrictEqual(describeQuota({ quota: -5, totalSpent: -1 }), ZERO_QUOTA);
   assert.deepStrictEqual(describeQuota({ quota: NaN, totalSpent: NaN }), ZERO_QUOTA);
   assert.strictEqual(describeQuota({ quota: 2.9, totalSpent: 1.9 }).num, '2 条可推');
+});
+
+// ── 状态表合并：弱网沿用 vs 陈旧丢弃 ──
+
+const LIVING = { status: 'living' };
+const OFFLINE = { status: 'offline' };
+
+test('mergeStatusSnapshot：本轮成功覆盖状态并刷新时间戳', () => {
+  const prev = { statuses: { a: OFFLINE }, lastGoodAt: { a: 1 } };
+  const out = mergeStatusSnapshot(['a'], prev, { a: LIVING }, 1000);
+  assert.strictEqual(out.statuses.a.status, 'living');
+  assert.strictEqual(out.lastGoodAt.a, 1000);
+});
+
+test('mergeStatusSnapshot：失败但仍在 5 分钟窗口内 → 沿用上一轮（防假离线）', () => {
+  const now = 10_000;
+  const prev = { statuses: { a: LIVING }, lastGoodAt: { a: now - 1000 } };
+  const out = mergeStatusSnapshot(['a'], prev, {}, now);
+  assert.strictEqual(out.statuses.a.status, 'living');
+  assert.strictEqual(out.lastGoodAt.a, now - 1000);
+});
+
+test('mergeStatusSnapshot：失败超过 5 分钟 → 丢弃（防长期假在播）', () => {
+  const now = 10_000;
+  const prev = {
+    statuses: { a: LIVING },
+    lastGoodAt: { a: now - STATUS_STALE_MS - 1 }
+  };
+  const out = mergeStatusSnapshot(['a'], prev, {}, now);
+  assert.strictEqual(out.statuses.a, undefined);
+  assert.strictEqual(out.lastGoodAt.a, undefined);
+});
+
+test('mergeStatusSnapshot：没有可信时间戳的旧状态不沿用', () => {
+  const prev = { statuses: { a: LIVING }, lastGoodAt: {} };
+  const out = mergeStatusSnapshot(['a'], prev, {}, 10_000);
+  assert.strictEqual(out.statuses.a, undefined);
+});
+
+test('mergeStatusSnapshot：无历史且本轮失败 → 不伪造状态', () => {
+  const out = mergeStatusSnapshot(['a'], { statuses: {}, lastGoodAt: {} }, {}, 10_000);
+  assert.deepStrictEqual(out, { statuses: {}, lastGoodAt: {} });
+});
+
+test('mergeStatusSnapshot：已取关的主播从状态与时间表里清掉', () => {
+  const prev = { statuses: { a: LIVING, x: LIVING }, lastGoodAt: { a: 1, x: 1 } };
+  const out = mergeStatusSnapshot(['a'], prev, {}, 100);
+  assert.ok(out.statuses.a);
+  assert.strictEqual(out.statuses.x, undefined);
+  assert.strictEqual(out.lastGoodAt.x, undefined);
 });

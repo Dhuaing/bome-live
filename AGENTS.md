@@ -88,6 +88,9 @@ node scripts/watch-live.js --reset
 
 | # | 坑 | 症状 | 解法/要点 |
 |---|---|---|---|
+| 31 | **ErrorBoundary 重试无上限＝确定性错误无限复崩** | `handleRetry` 只清 `hasError`；同一渲染错误会立刻再次触发，用户点「重试」后错误页闪一下又回来 | 状态加 `retryCount` + `MAX_RETRIES=2`；达到上限收起重试按钮、只留「回首页」；回首页同时重置计数 |
+| 30 | **状态合并只有「沿用」没有「过期」＝弱网修复变成长期假在播** | 第一批为防假离线保留了上一轮状态，但主播持续查询失败时会一直显示「正在直播」，比假离线更误导 | `src/hooks/statusMapMerge.ts`：`statuses` 与 `lastGoodAt` 放同一快照；5 分钟窗口内沿用、超窗丢弃、已取关清理；纯函数单测钉边界 |
+| 29 | **持续性异常每天刷新事故档＝把 50 条上限刷满** | guardian 每天两次，`round-truncated` 等问题每次都写一条，几天就把真事故挤掉 | 事故支持 `dedupeMs`：同类型、未办、窗口内不重复追加（`_shared/incidents.js`），`dedupeMs` 本身不落库；`round-truncated` 按 24h 去重 |
 | 28 | **CI 跑在废弃 Node 上＝annotation 噪音 + 未来红灯** | GitHub Actions 提示 `actions/checkout@v4`/`setup-node@v4` 目标 Node 20 已弃用、被强制跑在 Node 24；两条 workflow 的 `node-version` 还分别是 20/22 | 两条流水线统一 Node 22，actions 升到 `checkout@v5` / `setup-node@v5`；仓库加 `.nvmrc`（22）与 `engines.node >=20`，本地/CI 同版本 |
 | 27 | **前端纯逻辑因「没有测试框架」长期零覆盖** | 合并排序、时间格式化、额度文案都是纯函数，却因 `src` 是 TS、测试只跑 `scripts/*.test.js` 而没有任何测试；`npm test` 绿灯不代表前端逻辑正确 | 用仓库已有 `ts-node/register/transpile-only` 在 `node --test` 里直接 require `src` 纯模块（只测 type-only import 的模块，不加载 React/Taro）。新增 `scripts/frontend-logic.test.js` 12 个用例 |
 | 26 | **构建环境默认值＝静默连错环境** | `config/index.ts` 曾硬编码 `bome-app-*` 旧环境；忘传 `TCB_ENV_ID` 时构建「成功」但产物连到废弃库，只有 doctor 事后才发现 | 构建期强制 `TCB_ENV_ID`：缺失直接抛错（`config/index.ts`）；`src/constants/cloud.ts` 不再给默认值。无 env 的 `npm run build:weapp` 必须失败，CI 显式传 env |
