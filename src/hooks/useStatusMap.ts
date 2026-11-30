@@ -37,9 +37,26 @@ export function useStatusMap(uniqueIdsKey: string): UseStatusMapResult {
     async (silent: boolean) => {
       if (!silent) setLoading(true);
       const ids = uniqueIdsKey ? uniqueIdsKey.split(',') : [];
-      setStatuses(await fetchStatuses(ids));
-      setLoading(false);
-      loadedRef.current = true;
+      try {
+        const fresh = await fetchStatuses(ids);
+        // 增量合并 + 按当前关注集合裁剪：
+        // - fetchStatuses 只返回成功的那部分，整表替换会把本轮失败的主播
+        //   状态抹掉，卡片从「正在直播」闪回「暂未开播」；合并后失败项沿用上一轮。
+        // - 已取关的主播从状态表移除，避免旧状态随会话无限累积。
+        setStatuses((prev) => {
+          const next: Record<string, LiveStatusResult> = {};
+          for (const id of ids) {
+            const known = fresh[id] || prev[id];
+            if (known) next[id] = known;
+          }
+          return next;
+        });
+      } finally {
+        // fetchStatuses 约定不抛错，但兜底保证 loading 一定结束，
+        // 否则页面会永远停在「加载中…」（错误由 usePolling 记录）。
+        setLoading(false);
+        loadedRef.current = true;
+      }
     },
     [uniqueIdsKey]
   );

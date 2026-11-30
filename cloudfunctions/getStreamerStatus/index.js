@@ -212,7 +212,9 @@ async function queryByUniqueId(uniqueId) {
 
   const room = roomInfo.room
   const anchor = roomInfo.anchor || {}
-  const isLiving = room.status === 2
+  // 未知状态码必须抛错（不能静默当离线，否则抖音改版 = 全站静默失效）
+  const liveStatus = classifyRoomStatus(room)
+  const isLiving = liveStatus === 'living'
 
   const avatar = anchor.avatar_thumb && anchor.avatar_thumb.url_list
     ? anchor.avatar_thumb.url_list[0]
@@ -230,8 +232,8 @@ async function queryByUniqueId(uniqueId) {
     secUid: anchor.sec_uid || '',
     nickname: anchor.nickname || '',
     avatar,
-    status: isLiving ? 'living' : 'offline',
-    roomStatus: room.status,
+    status: liveStatus,
+    roomStatus: Number(room.status),
     roomTitle: room.title || '',
     viewerCount,
     likeCount,
@@ -243,6 +245,8 @@ async function queryByUniqueId(uniqueId) {
 
 // 兼容多种调用入口：微信云函数直接传参、HTTP 网关（event.body / queryStringParameters）
 const { parseParams } = require('./_shared/parseParams')
+// room.status 归一规则（未知状态码抛错，见 _shared/douyin.js）
+const { classifyRoomStatus } = require('./_shared/douyin')
 
 /**
  * 结果缓存：同一 uniqueId 在 TTL 内复用上次抓取结果。

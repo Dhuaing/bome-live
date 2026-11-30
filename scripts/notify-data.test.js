@@ -8,6 +8,7 @@ const {
   formatTime,
   buildSubsData,
   buildAlertData,
+  buildAlertDataWithFallback,
   NOTIFY_SUPPLY,
   ALERT_SUPPLY
 } = require('../cloudfunctions/_shared/notify-data');
@@ -104,6 +105,52 @@ test('buildAlertData：缺 detail 时不产出该键', () => {
 
 test('ALERT_SUPPLY 只声明已实现的字段', () => {
   assert.deepStrictEqual(Object.keys(ALERT_SUPPLY).sort(), ['detail', 'failedAt']);
+});
+
+// ── 告警模板选择：专用模板优先，缺失时回退主模板 ──
+
+const MAIN_KEYS = { name: 'thing1', roomTitle: 'thing2', liveStartTime: 'time3', note: 'thing4' };
+const ALERT_CTX = {
+  uniqueId: INFO.uniqueId,
+  detail: '连续 3 次查询失败：页面结构变更',
+  failedAt: INFO.liveStartTime
+};
+
+test('buildAlertDataWithFallback：配置 alertTemplateId 时用专用模板 + alertKeys', () => {
+  const r = buildAlertDataWithFallback(
+    {
+      templateId: 'main-template',
+      alertTemplateId: 'alert-template',
+      keys: MAIN_KEYS,
+      alertKeys: { detail: 'thing1', failedAt: 'time2' }
+    },
+    ALERT_CTX
+  );
+  assert.strictEqual(r.templateId, 'alert-template');
+  assert.deepStrictEqual(r.data, {
+    thing1: { value: '连续 3 次查询失败：页面结构变更' },
+    time2: { value: '2026-10-31 20:31' }
+  });
+});
+
+test('buildAlertDataWithFallback：未配置告警模板时回退主模板，并换用主 keys（防 thing/time 错配）', () => {
+  const r = buildAlertDataWithFallback(
+    { templateId: 'main-template', alertTemplateId: '', keys: MAIN_KEYS },
+    ALERT_CTX
+  );
+  assert.strictEqual(r.templateId, 'main-template');
+  // 不能沿用 alertKeys（time2）：主模板只有 time3，错配会报 47003
+  assert.ok(!('time2' in r.data));
+  assert.deepStrictEqual(r.data.thing1, { value: '开播查询异常' });
+  assert.deepStrictEqual(r.data.time3, { value: '2026-10-31 20:31' });
+  assert.ok(r.data.thing2.value.startsWith('连续 3 次查询失败'));
+  assert.ok(r.data.thing4.value);
+});
+
+test('buildAlertDataWithFallback：两个模板都未配置 → templateId 空串（调用方跳过发送）', () => {
+  const r = buildAlertDataWithFallback({ templateId: '', alertTemplateId: '', keys: MAIN_KEYS }, ALERT_CTX);
+  assert.strictEqual(r.templateId, '');
+  assert.ok(r.data.thing1);
 });
 
 test('watch-config.json 的字段映射必须配得上实际取值器（防键名笔误静默丢字段）', () => {

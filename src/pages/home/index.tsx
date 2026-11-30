@@ -6,6 +6,7 @@ import type { Streamer } from '@/types/streamer';
 import { formatCount, formatDuration } from '@/utils/time';
 import { useStreamerStore } from '@/store/streamer';
 import { useFollowsWithStatus } from '@/hooks/useFollowsWithStatus';
+import { requestLiveNotifyPermission } from '@/services/subscribeNotify';
 import StreamerCard from '@/components/StreamerCard';
 import EmptyState from '@/components/EmptyState';
 import styles from './index.module.scss';
@@ -56,16 +57,20 @@ const HomePage: React.FC = () => {
     refresh();
   });
 
-  /** 进入某屏主播的直播间：未开播时给出提示 */
+  /**
+   * 主按钮：在播 → 复制直播间链接；未开播 → 申请开播提醒。
+   * 按钮文案是「开播提醒我」，未开播时只弹「暂未开播」会让用户以为提醒坏了。
+   */
   const handleEnterRoom = (s: Streamer) => {
     if (s.status === 'living' && s.roomUrl) {
       Taro.setClipboardData({
         data: s.roomUrl,
         success: () => Taro.showToast({ title: '直播间链接已复制', icon: 'success' })
       });
-    } else {
-      Taro.showToast({ title: '主播暂未开播', icon: 'none' });
+      return;
     }
+    // 一次性订阅：每点一次「允许」攒一条额度，云端开播时消费
+    requestLiveNotifyPermission();
   };
 
   const handleViewDetail = (s: Streamer) => {

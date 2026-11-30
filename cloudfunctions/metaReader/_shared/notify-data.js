@@ -60,6 +60,39 @@ function buildAlertData(ctx, keys) {
   return buildData(ALERT_SUPPLY, ctx, keys);
 }
 
+/**
+ * 故障告警的「模板 + data」选择（纯函数，可单测）。
+ *
+ * 专用告警模板（alertTemplateId + alertKeys）优先；未配置时回退主开播模板。
+ * 回退必须同时换用主模板的 keys：alertKeys 常见映射（thing1/time2）与主模板
+ * 字段（thing1/thing2/time3/thing4）对不上，直接复用会报 47003，等于告警
+ * 仍然发不出去（历史上 alertTemplateId 为空 → 告警静默失效，就是这个坑）。
+ *
+ * 两个模板都没配置时 templateId 为空串，调用方应跳过发送，不要空刷 openapi。
+ *
+ * @param {object} config watch-config.json
+ * @param {{ uniqueId?: string, detail: string, failedAt: number }} ctx
+ * @returns {{ templateId: string, data: object }}
+ */
+function buildAlertDataWithFallback(config, ctx) {
+  const cfg = config || {};
+  if (cfg.alertTemplateId) {
+    return { templateId: cfg.alertTemplateId, data: buildAlertData(ctx, cfg.alertKeys) };
+  }
+  return {
+    templateId: cfg.templateId || '',
+    data: buildSubsData(
+      {
+        nickname: '开播查询异常',
+        uniqueId: ctx && ctx.uniqueId,
+        roomTitle: String((ctx && ctx.detail) || ''),
+        liveStartTime: ctx && ctx.failedAt
+      },
+      cfg.keys
+    )
+  };
+}
+
 function buildData(supply, input, keys) {
   const data = {};
   for (const [field, key] of Object.entries(keys || {})) {
@@ -82,4 +115,11 @@ function valueLimit(key) {
   return 32;
 }
 
-module.exports = { formatTime, buildSubsData, buildAlertData, NOTIFY_SUPPLY, ALERT_SUPPLY };
+module.exports = {
+  formatTime,
+  buildSubsData,
+  buildAlertData,
+  buildAlertDataWithFallback,
+  NOTIFY_SUPPLY,
+  ALERT_SUPPLY
+};

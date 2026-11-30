@@ -54,7 +54,9 @@ async function follow(coll, openid, uniqueId, params) {
     // 更新时只写可变字段，不动 _id / _openid / createdAt
     const { id, uniqueId: uid, createdAt, ...patch } = record
     await coll.doc(found._id).update({ data: patch })
-    return
+    // 更新成功也必须返回 true：旧实现 return undefined，主流程会把
+    // 「改名/换头像」当成「超出关注上限」，返回误导性错误
+    return true
   }
   // 显式带上调用者 _openid：不依赖 SDK 自动注入——自动注入在部分调用
   // 上下文（真机预览/非微信入口）会整个缺失，曾踩过：两条关注落库无
@@ -114,8 +116,10 @@ exports.main = async (event) => {
     const coll = db.collection(COLLECTION)
 
     if (action === 'follow') {
+      // follow() 只在「新增 + 已达上限」时返回 false；
+      // 更新已有记录返回 true（不能是 undefined，否则被误判成超限）
       const ok = await follow(coll, OPENID, uniqueId, params)
-      if (!ok) {
+      if (ok === false) {
         return { code: -1, message: `每个用户最多关注 ${MAX_FOLLOWS_PER_USER} 个主播`, data: null }
       }
       return { code: 0, message: '关注成功', data: { followed: true } }
