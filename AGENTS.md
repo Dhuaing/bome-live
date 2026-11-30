@@ -88,6 +88,8 @@ node scripts/watch-live.js --reset
 
 | # | 坑 | 症状 | 解法/要点 |
 |---|---|---|---|
+| 28 | **CI 跑在废弃 Node 上＝annotation 噪音 + 未来红灯** | GitHub Actions 提示 `actions/checkout@v4`/`setup-node@v4` 目标 Node 20 已弃用、被强制跑在 Node 24；两条 workflow 的 `node-version` 还分别是 20/22 | 两条流水线统一 Node 22，actions 升到 `checkout@v5` / `setup-node@v5`；仓库加 `.nvmrc`（22）与 `engines.node >=20`，本地/CI 同版本 |
+| 27 | **前端纯逻辑因「没有测试框架」长期零覆盖** | 合并排序、时间格式化、额度文案都是纯函数，却因 `src` 是 TS、测试只跑 `scripts/*.test.js` 而没有任何测试；`npm test` 绿灯不代表前端逻辑正确 | 用仓库已有 `ts-node/register/transpile-only` 在 `node --test` 里直接 require `src` 纯模块（只测 type-only import 的模块，不加载 React/Taro）。新增 `scripts/frontend-logic.test.js` 12 个用例 |
 | 26 | **构建环境默认值＝静默连错环境** | `config/index.ts` 曾硬编码 `bome-app-*` 旧环境；忘传 `TCB_ENV_ID` 时构建「成功」但产物连到废弃库，只有 doctor 事后才发现 | 构建期强制 `TCB_ENV_ID`：缺失直接抛错（`config/index.ts`）；`src/constants/cloud.ts` 不再给默认值。无 env 的 `npm run build:weapp` 必须失败，CI 显式传 env |
 | 25 | **巡检串行 + 无轮级预算＝主播一多必超时** | 单轮逐个查主播、逐个推订阅者，主播数增长后超过 60s 函数超时，实例被硬杀 → 锁过期、状态不落、推送丢失 | `_shared/concurrency.js`：`mapLimit` 限并发 4、`withTimeout` 给单查询 15s 硬超时；`ROUND_BUDGET_MS=35s`，到点剩余主播计入 `skippedStreamers` 下一轮续扫；`meta__metrics` 新增 skippedStreamers，pacing mode=`deadline-truncated` |
 | 24 | **后端长期不在 lint 范围内＝真 bug 藏了半年** | `.eslintrc` 的 `ignorePatterns` 含 `*.js`，lint 脚本只跑 `src`；`guardian.recordIncident` 的 `patch` 在 catch 里越界（ReferenceError 被内层 catch 吞掉，事故重试写入一直静默失败） | lint 扩到 `src config cloudfunctions scripts`；去掉 `*.js` ignore，仅忽略各函数 `_shared` 副本；JS override 用 `sourceType:'script'`。扩面当天即抓出 guardian 越界并修复 |
@@ -158,7 +160,7 @@ await cloudApi.scfBatchCreateTrigger({ region:'ap-shanghai', namespace: ENV, fun
 ## 常用诊断
 
 ```powershell
-npm test                        # node --test scripts/*.test.js（聚合全部单测）
+npm test                        # node --test scripts/*.test.js（云函数 + 前端纯逻辑）
 node scripts/doctor.js          # 配置/同步/产物/环境 一键体检（AI 热启动先跑这个）
 npm run typecheck && npm run lint
 ```

@@ -1,0 +1,134 @@
+/**
+ * 前端纯逻辑单测。
+ *
+ * 用仓库已有的 ts-node（transpile-only）在运行时转译 TS，不引入额外测试框架，
+ * 也不加载 React/Taro 运行时——只测不依赖平台 API 的纯函数。
+ * 运行方式与其它单测一致：npm test（node --test scripts/*.test.js）。
+ */
+require('ts-node/register/transpile-only');
+
+const { test } = require('node:test');
+const assert = require('node:assert');
+
+const { mergeStreamer, mergeStreamerList, toUniqueIds } = require('../src/hooks/streamerMerge');
+const { formatCount, formatDuration, formatMinutes } = require('../src/utils/time');
+const { describeQuota } = require('../src/utils/quota');
+
+const FOLLOW = {
+  id: '123',
+  uniqueId: '123',
+  name: '记录里的名字',
+  avatar: 'old.png',
+  roomUrl: 'https://live.douyin.com/123',
+  platform: 'douyin',
+  category: '游戏',
+  description: '',
+  status: 'offline',
+  createdAt: 1,
+  updatedAt: 2
+};
+
+const STATUS = {
+  status: 'living',
+  nickname: '实时昵称',
+  avatar: 'new.png',
+  roomTitle: '直播中',
+  viewerCount: 99,
+  liveStartTime: 12345,
+  roomUrl: 'https://live.douyin.com/123?x=1'
+};
+
+// ── 关注记录 + 实时状态合并 ──
+
+test('mergeStreamer：实时状态覆盖昵称/头像/房间信息', () => {
+  const s = mergeStreamer(FOLLOW, STATUS);
+  assert.strictEqual(s.name, '实时昵称');
+  assert.strictEqual(s.avatar, 'new.png');
+  assert.strictEqual(s.status, 'living');
+  assert.strictEqual(s.roomTitle, '直播中');
+  assert.strictEqual(s.viewerCount, 99);
+  assert.strictEqual(s.roomUrl, 'https://live.douyin.com/123?x=1');
+});
+
+test('mergeStreamer：没有实时状态时回落关注记录，不伪造在播', () => {
+  const s = mergeStreamer(FOLLOW);
+  assert.strictEqual(s.status, 'offline');
+  assert.strictEqual(s.name, '记录里的名字');
+  assert.strictEqual(s.roomTitle, '');
+  assert.strictEqual(s.viewerCount, 0);
+});
+
+test('mergeStreamer：昵称缺失回退 uniqueId', () => {
+  const s = mergeStreamer({ ...FOLLOW, name: '' }, { ...STATUS, nickname: '' });
+  assert.strictEqual(s.name, '123');
+});
+
+test('mergeStreamerList：在播排前，其余保持输入顺序', () => {
+  const follows = [
+    { ...FOLLOW, id: 'a', uniqueId: 'a' },
+    { ...FOLLOW, id: 'b', uniqueId: 'b' },
+    { ...FOLLOW, id: 'c', uniqueId: 'c' }
+  ];
+  const list = mergeStreamerList(follows, { b: { ...STATUS, status: 'living' } });
+  assert.deepStrictEqual(list.map((x) => x.uniqueId), ['b', 'a', 'c']);
+});
+
+test('toUniqueIds：过滤空值并排序（依赖稳定，不随关注顺序抖动）', () => {
+  const ids = toUniqueIds([
+    { ...FOLLOW, uniqueId: 'c' },
+    { ...FOLLOW, uniqueId: '' },
+    { ...FOLLOW, uniqueId: 'a' }
+  ]);
+  assert.deepStrictEqual(ids, ['a', 'c']);
+});
+
+// ── 时间格式化 ──
+
+test('formatCount：万单位与普通数字', () => {
+  assert.strictEqual(formatCount(0), '0');
+  assert.strictEqual(formatCount(9999), '9999');
+  assert.strictEqual(formatCount(10000), '1.0万');
+  assert.strictEqual(formatCount(123456), '12.3万');
+});
+
+test('formatDuration：零值/负数/NaN 安全，正常时分格式化', () => {
+  assert.strictEqual(formatDuration(0), '0分钟');
+  assert.strictEqual(formatDuration(-1), '0分钟');
+  assert.strictEqual(formatDuration(NaN), '0分钟');
+  const start = Date.now() - (2 * 3600 + 3 * 60 + 5) * 1000;
+  assert.strictEqual(formatDuration(start), '2小时3分钟');
+  assert.strictEqual(formatDuration(Date.now() - 5 * 60 * 1000), '5分钟');
+});
+
+test('formatDuration：设备时钟偏差导致未来时间 → 钳到 0 分钟', () => {
+  assert.strictEqual(formatDuration(Date.now() + 60 * 1000), '0分钟');
+});
+
+test('formatMinutes：分钟转时分', () => {
+  assert.strictEqual(formatMinutes(125), '2小时5分');
+  assert.strictEqual(formatMinutes(30), '30分钟');
+  assert.strictEqual(formatMinutes(0), '0分钟');
+});
+
+// ── 订阅额度展示（宁虚低不虚高）──
+
+const ZERO_QUOTA = { num: '0 条可推', hint: '点「开启」或下次打开本页攒额度' };
+
+test('describeQuota：有余额显示条数与累计推送数', () => {
+  assert.deepStrictEqual(describeQuota({ quota: 3, totalSpent: 7 }), {
+    num: '3 条可推',
+    hint: '已推送 7 次 · 打开本页自动续攒'
+  });
+});
+
+test('describeQuota：零余额/读取失败（null）都按 0 展示，不虚高', () => {
+  assert.deepStrictEqual(describeQuota({ quota: 0, totalSpent: 7 }), ZERO_QUOTA);
+  assert.deepStrictEqual(describeQuota(null), ZERO_QUOTA);
+  assert.deepStrictEqual(describeQuota(undefined), ZERO_QUOTA);
+});
+
+test('describeQuota：非法/负数一律按 0，绝不让用户误以为有额度', () => {
+  assert.deepStrictEqual(describeQuota({ quota: -5, totalSpent: -1 }), ZERO_QUOTA);
+  assert.deepStrictEqual(describeQuota({ quota: NaN, totalSpent: NaN }), ZERO_QUOTA);
+  assert.strictEqual(describeQuota({ quota: 2.9, totalSpent: 1.9 }).num, '2 条可推');
+});

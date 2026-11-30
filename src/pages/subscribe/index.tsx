@@ -8,6 +8,7 @@ import { useFollowsWithStatus } from '@/hooks/useFollowsWithStatus';
 import { normalizeUniqueId, isValidUniqueId } from '@/utils/followRecord';
 import { requestLiveNotifyPermission } from '@/services/subscribeNotify';
 import { getQuota, QuotaInfo } from '@/services/notifyQuota';
+import { describeQuota } from '@/utils/quota';
 import { SUBS_TEMPLATE_ID } from '@/constants/notify';
 import StreamerCard from '@/components/StreamerCard';
 import EmptyState from '@/components/EmptyState';
@@ -27,6 +28,8 @@ const SubscribePage: React.FC = () => {
 
   // 订阅消息入口在模板 ID 已配置时展示
   const canNotify = SUBS_TEMPLATE_ID !== '';
+  // 额度文案抽成纯函数，便于单测「宁虚低不虚高」的展示规则
+  const quotaView = describeQuota(quota);
 
   // 打开页面自动补攒一条额度（静默，不出提示）+ 顺路刷新额度显示：
   // 勾过「总是允许」的用户每次进来无感 +1；未勾选的用户微信会忽略无手势调用。
@@ -125,14 +128,8 @@ const SubscribePage: React.FC = () => {
       {/* 额度账本可视化：余量越保守越安全（43101 校准兜底），虚低提示引导用户攒 */}
       {canNotify && quota && (
         <View className={styles.quotaChip}>
-          <Text className={styles.quotaNum}>
-            {quota.quota > 0 ? `${quota.quota} 条可推` : '0 条可推'}
-          </Text>
-          <Text className={styles.quotaHint}>
-            {quota.quota > 0
-              ? `已推送 ${quota.totalSpent} 次 · 打开本页自动续攒`
-              : '点「开启」或下次打开本页攒额度'}
-          </Text>
+          <Text className={styles.quotaNum}>{quotaView.num}</Text>
+          <Text className={styles.quotaHint}>{quotaView.hint}</Text>
         </View>
       )}
 
