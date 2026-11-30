@@ -101,16 +101,21 @@ function sha(file) {
   }
   const envId = 'bome-livedongyailongwang-d91c6e8';
   const tmplId = 'N923NAse66knou';
+  // defineConstants 的常量可能被打进共享 chunk（common.js），也可能留在
+  // 引用它的页面 chunk——webpack 的代码分割会随 import 图变化搬家。
+  // 只查某个页面目录会漏判（2026-11-30：首页引入 subscribeNotify 后，
+  // 模板 ID 从 pages/subscribe 提升到 common.js，doctor 误报缺失）。
+  const rootJsHas = (needle) => fs
+    .readdirSync(root)
+    .filter((f) => f.endsWith('.js'))
+    .some((f) => fs.readFileSync(path.join(root, f), 'utf8').includes(needle));
   const tmplDir = path.join(root, 'pages', 'subscribe');
-  const tmplFound = fs.existsSync(tmplDir) && fs
+  const pageJsHas = (needle) => fs.existsSync(tmplDir) && fs
     .readdirSync(tmplDir)
     .filter((f) => f.endsWith('.js'))
-    .some((f) => fs.readFileSync(path.join(tmplDir, f), 'utf8').includes(tmplId));
-  // 环境 ID 由 defineConstants 打进共享 chunk（common.js），不在 app.js 本体
-  const envHasId = fs
-    .readdirSync(root)
-    .filter((f) => f.endsWith('.js') && /common/i.test(f))
-    .some((f) => fs.readFileSync(path.join(root, f), 'utf8').includes(envId));
+    .some((f) => fs.readFileSync(path.join(tmplDir, f), 'utf8').includes(needle));
+  const envHasId = rootJsHas(envId);
+  const tmplFound = rootJsHas(tmplId) || pageJsHas(tmplId);
   record(
     'dist-weapp 注入',
     envHasId && tmplFound,

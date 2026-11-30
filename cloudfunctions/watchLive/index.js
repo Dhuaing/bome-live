@@ -21,7 +21,7 @@ const path = require('path')
 cloud.init({ env: cloud.DYNAMIC_CURRENT_ENV })
 const db = cloud.database()
 const { evaluate } = require('./_shared/watch-rules')
-const { buildSubsData, buildAlertData } = require('./_shared/notify-data')
+const { buildSubsData, buildAlertDataWithFallback } = require('./_shared/notify-data')
 const { decideCooldownMinutes } = require('./_shared/pacing')
 const { commitEvent } = require('./_shared/quota-ledger')
 const { decideGuardianHeal } = require('./_shared/watchdog')
@@ -358,21 +358,29 @@ async function handleStreamFailure(uniqueId, subscribers, error, config) {
   if (!shouldAlert) return
 
   console.error(`[watchLive] ${uniqueId} 连续失败 ${failCount} 轮: ${error}`)
-  const sent = await notifySubscribers(
+  // 专用告警模板优先；未配置时回退主开播模板（并换用主模板的字段映射）
+  const alert = buildAlertDataWithFallback(config, {
+    uniqueId,
+    detail: `连续 ${failCount} 次查询失败：${String(error).slice(0, 60)}`,
+    failedAt
+  })
+  if (!alert.templateId) {
+    // 连主模板都没配：如实记录并进入冷却，别每轮刷同一条日志
+    console.warn('[watchLive] 未配置任何订阅模板，故障告警跳过（本轮告警时刻仍记冷却）')
+    await putStateDoc(docId, { lastAlertAt: failedAt })
+    return
+  }
+  await notifySubscribers(
     subscribers,
-    config.alertTemplateId,
+    alert.templateId,
     config.page || 'pages/home/index',
-    buildAlertData(
-      { detail: `连续 ${failCount} 次查询失败：${String(error).slice(0, 60)}`, failedAt },
-      config.alertKeys
-    ),
+    alert.data,
     config.miniprogramState || 'formal',
     `故障告警 ${uniqueId}`
   )
-  if (sent > 0) {
-    // 有人收到了告警，拉长冷却，避免每轮轰炸
-    await putStateDoc(docId, { lastAlertAt: failedAt })
-  }
+  // 无论是否有人收到都记冷却：没人攒额度时 43101 是常态，
+  // 不记的话每个巡检轮都会重建告警并空刷 openapi 调用。
+  await putStateDoc(docId, { lastAlertAt: failedAt })
 }
 
 /** 一个主播的查询成功处理：清失败计数，逐用户判定 + 推送 */
