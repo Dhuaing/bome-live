@@ -107,6 +107,29 @@ function explainDecision(prev, current, startTime, roomTitle, now) {
 }
 
 /**
+ * 是否值得把这条判定写入审计日志。
+ *
+ * 只记「首见 / 真要推送 / 状态转场」会漏掉两类最有价值的「为什么没推」：
+ * - living-same-session-merge：create_time 漂移 5~90min 但标题相同，同场合并
+ * - living-time-missing：开播时间缺失，信息不足不敢推
+ * 这两类在 living→living 且 notify=false 时不会触发状态转场，必须显式记录，
+ * 否则抖音数据波动时无法复盘「该推没推 / 不该推没推」。
+ *
+ * living-time-noise（≤5min 的常规抖动）不记，避免每轮刷日志。
+ *
+ * @param {object|null|undefined} prev 上次状态
+ * @param {{reason?: string, currentStatus?: string}} decision explainDecision 结果
+ * @param {boolean} notify 本次是否推送
+ * @returns {boolean}
+ */
+function shouldAuditDecision(prev, decision, notify) {
+  if (!prev || notify) return true;
+  if (decision && prev.status !== decision.currentStatus) return true;
+  const reason = decision && decision.reason;
+  return reason === 'living-same-session-merge' || reason === 'living-time-missing';
+}
+
+/**
  * 由「上次状态 + 本次查询结果」算出新的状态条目与是否推送。
  *
  * @param {object|undefined} prev 上次状态（无则视为首次）
@@ -147,4 +170,12 @@ function formatMessage(follow, info, fallbackRoomUrl) {
   return lines.join('\n');
 }
 
-module.exports = { SESSION_CHANGE_MIN_MS, SESSION_MERGE_MS, evaluate, formatMessage, shouldNotify, explainDecision };
+module.exports = {
+  SESSION_CHANGE_MIN_MS,
+  SESSION_MERGE_MS,
+  evaluate,
+  formatMessage,
+  shouldNotify,
+  explainDecision,
+  shouldAuditDecision
+};
