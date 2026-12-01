@@ -88,6 +88,7 @@ node scripts/watch-live.js --reset
 
 | # | 坑 | 症状 | 解法/要点 |
 |---|---|---|---|
+| 33 | **判定审计只记状态转场＝「为什么没推」永远不可复盘** | 审计条件 `!prev || notify || prev.status !== currentStatus` 会漏掉 living→living 且 notify=false 的两类关键判定：`living-same-session-merge`（create_time 漂移 5~90min、标题相同）与 `living-time-missing`（开播时间缺失）；抖音数据波动时无法证明「该推没推 / 不该推没推」 | 抽 `_shared/watch-rules.js` 的 `shouldAuditDecision`：首见/推送/状态转场必记，另记 `living-same-session-merge` 与 `living-time-missing`；`living-time-noise` 不记防刷屏。单测钉住四类条件 |
 | 32 | **故障告警借用开播模板＝冒充开播通知 + 烧掉真实提醒额度** | 日常触发：关注的主播改抖音号/注销/被封 → `getStreamerStatus` 拿不到 roomInfo 抛错 → watchLive 连续 3 轮记失败 → 回退主模板发订阅消息。用户收到一条「开播查询异常」，模板字段却是达人/直播间/开播时间，观感就是开播通知；且额度是模板级全局池，会挤掉真实开播提醒。| 失败只写 `meta__incidents`（`stream-fail:<uniqueId>`，1h 去重）+ 云函数日志；健康摘要/值班脚本消费。订阅消息通道只服务真实开播。移除 `notify-data` 的 alert 构造器、`watch-config` 的 `alertTemplateId/alertKeys`，并在单测里守卫它们不得回归 |
 | 31 | **ErrorBoundary 重试无上限＝确定性错误无限复崩** | `handleRetry` 只清 `hasError`；同一渲染错误会立刻再次触发，用户点「重试」后错误页闪一下又回来 | 状态加 `retryCount` + `MAX_RETRIES=2`；达到上限收起重试按钮、只留「回首页」；回首页同时重置计数 |
 | 30 | **状态合并只有「沿用」没有「过期」＝弱网修复变成长期假在播** | 第一批为防假离线保留了上一轮状态，但主播持续查询失败时会一直显示「正在直播」，比假离线更误导 | `src/hooks/statusMapMerge.ts`：`statuses` 与 `lastGoodAt` 放同一快照；5 分钟窗口内沿用、超窗丢弃、已取关清理；纯函数单测钉边界 |

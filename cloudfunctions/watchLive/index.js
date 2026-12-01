@@ -20,7 +20,7 @@ const path = require('path')
 
 cloud.init({ env: cloud.DYNAMIC_CURRENT_ENV })
 const db = cloud.database()
-const { evaluate } = require('./_shared/watch-rules')
+const { evaluate, shouldAuditDecision } = require('./_shared/watch-rules')
 const { buildSubsData } = require('./_shared/notify-data')
 const { isDuplicateIncident } = require('./_shared/incidents')
 const { decideCooldownMinutes } = require('./_shared/pacing')
@@ -436,7 +436,7 @@ async function handleStreamSuccess(uniqueId, subscribers, info, config, roundSta
 
     // 记录状态转场与会触发提醒的判定，便于从云函数日志复盘误报。
     // 不写 openid、完整直播间标题或订阅额度；uniqueId 是公开主播标识。
-    if (!prev || notify || prev.status !== decision.currentStatus) {
+    if (shouldAuditDecision(prev, decision, notify)) {
       console.log('[watchLive] 判定审计:', JSON.stringify({
         uniqueId,
         // 本轮巡检起点 + 本条判定时刻：让单行日志自带「哪一轮、什么时候」

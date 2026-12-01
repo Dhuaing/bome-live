@@ -11,7 +11,8 @@ const assert = require('node:assert');
 
 const {
   SESSION_MERGE_MS,
-  evaluate
+  evaluate,
+  shouldAuditDecision
 } = require('../cloudfunctions/_shared/watch-rules');
 
 const NOW = 1_800_000_000_000;
@@ -184,4 +185,59 @@ test('决策审计：living→offline → no-new-live-transition，不推', () =
   const r = evaluate(prev, { status: 'offline' }, NOW);
   assert.strictEqual(r.decision.reason, 'no-new-live-transition');
   assert.strictEqual(r.notify, false);
+});
+
+// ── 判定审计落日志条件 ──
+
+test('shouldAuditDecision：首见、推送、状态转场必记', () => {
+  assert.strictEqual(
+    shouldAuditDecision(null, { reason: 'first-observation', currentStatus: 'living' }, false),
+    true
+  );
+  assert.strictEqual(
+    shouldAuditDecision({ status: 'offline' }, { reason: 'offline-to-living', currentStatus: 'living' }, true),
+    true
+  );
+  assert.strictEqual(
+    shouldAuditDecision({ status: 'living' }, { reason: 'no-new-live-transition', currentStatus: 'offline' }, false),
+    true
+  );
+});
+
+test('shouldAuditDecision：living→living 的同场合并 / 开播时间缺失要记（否则无法复盘「为什么没推」）', () => {
+  assert.strictEqual(
+    shouldAuditDecision(
+      { status: 'living' },
+      { reason: 'living-same-session-merge', currentStatus: 'living' },
+      false
+    ),
+    true
+  );
+  assert.strictEqual(
+    shouldAuditDecision(
+      { status: 'living' },
+      { reason: 'living-time-missing', currentStatus: 'living' },
+      false
+    ),
+    true
+  );
+});
+
+test('shouldAuditDecision：常规时间抖动 / 无状态变化不记，避免每轮刷日志', () => {
+  assert.strictEqual(
+    shouldAuditDecision(
+      { status: 'living' },
+      { reason: 'living-time-noise', currentStatus: 'living' },
+      false
+    ),
+    false
+  );
+  assert.strictEqual(
+    shouldAuditDecision(
+      { status: 'offline' },
+      { reason: 'no-new-live-transition', currentStatus: 'offline' },
+      false
+    ),
+    false
+  );
 });
