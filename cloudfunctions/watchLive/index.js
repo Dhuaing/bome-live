@@ -6,7 +6,7 @@
 // - 状态查询复用 getStreamerStatus（云函数间调用，它自带 25s 缓存）
 // - 判定复用 _shared/watch-rules（与本机脚本同一套规则）
 // - 推送走微信订阅消息（一次性订阅：用户在小程序里点过「允许」才有额度）
-// - 连续失败达到阈值发故障告警，避免「抖音改版后静默失效」的最坏情况
+// - 连续失败达到阈值记一条事故（只落日志/档案，不占用用户的通知额度）
 //
 // 状态与失败计数持久化在云数据库 watchState 集合（云函数实例可能被回收，
 // 不能像本机脚本那样用进程内文件）。
@@ -21,7 +21,8 @@ const path = require('path')
 cloud.init({ env: cloud.DYNAMIC_CURRENT_ENV })
 const db = cloud.database()
 const { evaluate } = require('./_shared/watch-rules')
-const { buildSubsData, buildAlertDataWithFallback } = require('./_shared/notify-data')
+const { buildSubsData } = require('./_shared/notify-data')
+const { isDuplicateIncident } = require('./_shared/incidents')
 const { decideCooldownMinutes } = require('./_shared/pacing')
 const { commitEvent } = require('./_shared/quota-ledger')
 const { decideGuardianHeal } = require('./_shared/watchdog')
@@ -38,6 +39,10 @@ const PAGE_SIZE = 100
 // - METRICS：最近一轮巡检的摘要与耗时，运行时调优的观测面
 const PACING_DOC = 'meta__pacing'
 const METRICS_DOC = 'meta__metrics'
+/** 事故档案（与 guardian 共用；AI/值班从这份文档接手） */
+const INCIDENTS_DOC = 'meta__incidents'
+/** 事故档案上限（与 guardian 一致，防持续异常刷满挤掉新事故） */
+const MAX_INCIDENTS = 50
 /** 轮级互斥锁：同一时刻只允许一轮巡检在跑（guardian healWatch 补调与定时轮并发时防双推送双扣额度） */
 const LOCK_DOC = 'meta__lock'
 /** 轮锁自动过期：持锁轮被杀（实例回收/超时）后，最多这么久就有下一轮能接手 */
@@ -50,10 +55,10 @@ const WATCHDOG_DOC = 'meta__watchdog'
 // 新环境兜底：集合缺失时自建（管理端 SDK），部署即可用
 const { ensureCollection } = require('./_shared/ensure-collection')
 
-/** 连续失败多少轮后发一次故障告警 */
-const FAIL_ALERT_THRESHOLD = 3
-/** 告警冷却：两次故障告警之间至少间隔的时间 */
-const ALERT_COOLDOWN_MS = 60 * 60 * 1000
+/** 连续失败多少轮后记一条故障事故（只写 meta__incidents，不发订阅消息） */
+const FAIL_INCIDENT_THRESHOLD = 3
+/** 同一主播两次故障事故的最小间隔（同时作为事故去重窗口） */
+const FAIL_INCIDENT_COOLDOWN_MS = 60 * 60 * 1000
 /**
  * 无主关注档案里最多存几个 uniqueId 样本。
  * 全量写进单文档会随脏数据增长撑大文档（单文档有体积上限），
@@ -77,6 +82,13 @@ const STREAMER_CONCURRENCY = 4
  * 保证 35s 预算 + 15s 在途查询 + 收尾 < 60s 函数超时。
  */
 const QUERY_TIMEOUT_MS = 15 * 1000
+/**
+ * 单条订阅消息发送硬超时。成功路径每条发送前已判轮级 deadline，但单条
+ * openapi 调用本身没有上限；卡住时会一直占着本轮预算，极端情况拖过 60s
+ * 被实例硬杀。10s 远高于正常耗时（实测单轮 3s 级），到点按可重试失败处理：
+ * 不落状态，下一轮按旧 prev 重判补发。
+ */
+const SEND_TIMEOUT_MS = 10 * 1000
 
 /** 运行配置：模板 ID / 跳转路径 / 模板字段映射（获得模板后填 watch-config.json） */
 function loadWatchConfig() {
@@ -316,13 +328,18 @@ async function queryStatus(uniqueId) {
 async function sendSubs(openid, templateId, page, data, miniprogramState) {
   if (!templateId) return { ok: false, errCode: 'CONFIG', errMsg: '模板 ID 未配置' }
   try {
-    await cloud.openapi.subscribeMessage.send({
-      touser: openid,
-      templateId,
-      page,
-      data,
-      miniprogramState
-    })
+    // 单条 openapi 调用必须有上限：卡住会一直占着本轮预算，极端情况拖过 60s
+    await withTimeout(
+      cloud.openapi.subscribeMessage.send({
+        touser: openid,
+        templateId,
+        page,
+        data,
+        miniprogramState
+      }),
+      SEND_TIMEOUT_MS,
+      '订阅消息发送超时'
+    )
     return { ok: true }
   } catch (e) {
     return { ok: false, errCode: e.errCode || String(e), errMsg: e.errMsg || e.message }
@@ -339,36 +356,44 @@ async function recordQuotaEvent(openid, type) {
   }
 }
 
-/** 开播通知与故障告警共用：通知每个订阅者，汇总结果写日志 */
-async function notifySubscribers(subscribers, templateId, page, data, miniprogramState, label) {
-  let sent = 0
-  const failures = []
-  for (const openid of subscribers) {
-    // 逐个发送，单人失败不阻断其他人
-    const r = await sendSubs(openid, templateId, page, data, miniprogramState)
-    if (r.ok) {
-      sent += 1
-      await recordQuotaEvent(openid, 'spend')
-    } else if (r.errCode === 43101) {
-      // 43101（没订阅额度）是常态不打进失败列表；顺带把账本校准到 0
-      await recordQuotaEvent(openid, 'zero')
-    } else {
-      // 其他错误也不扣额度（平台没扣），进失败明细
-      failures.push(`${openid.slice(0, 6)}…:${r.errCode}`)
-    }
-  }
-  console.log(`[watchLive] ${label}: 尝试 ${subscribers.length} 人，成功 ${sent}，异常 ${failures.length}`)
-  if (failures.length) console.warn('[watchLive] 推送异常明细:', failures.join('; '))
-  return sent
-}
-
 // ────────────────────────── 主流程 ──────────────────────────
 
 /**
- * 一个主播的查询失败处理：累计计数并在阈值/冷却窗口内推告警。
- * deadline 到点后跳过告警发送（下一轮会再判），但失败计数已经落库。
+ * 写一条主播级查询失败事故（meta__incidents）。
+ * 同主播 1 小时内只记一条（isDuplicateIncident），避免持续失败刷满 50 条上限。
+ * 写档案失败只告警，不影响巡检主链路。
  */
-async function handleStreamFailure(uniqueId, subscribers, error, config, deadline) {
+async function recordStreamIncident(uniqueId, failCount, error, at) {
+  try {
+    const prev = await getStateDoc(INCIDENTS_DOC)
+    const list = (prev && Array.isArray(prev.list)) ? prev.list : []
+    const entry = {
+      at,
+      type: `stream-fail:${uniqueId}`,
+      level: 'warn',
+      detail: `${uniqueId} 连续 ${failCount} 轮查询失败：${String(error || '').slice(0, 120)}`,
+      dedupeMs: FAIL_INCIDENT_COOLDOWN_MS
+    }
+    if (isDuplicateIncident(list, entry, at)) return
+    const { dedupeMs: _dedupeMs, ...stored } = entry
+    const nextList = [stored, ...list].slice(0, MAX_INCIDENTS)
+    await putStateDoc(INCIDENTS_DOC, { list: nextList, updatedAt: at })
+  } catch (e) {
+    console.warn('[watchLive] 写事故档案失败:', e.message)
+  }
+}
+
+/**
+ * 一个主播的查询失败处理：累计计数，达到阈值后记一条事故档案。
+ *
+ * 只落日志/事故，绝不发给关注者：
+ * - 回退主开播模板会把「开播查询异常」当成开播通知发给用户，还会消耗
+ *   用户的一次性订阅额度（额度是模板级全局池，会挤掉真实开播提醒）；
+ * - 告警模板未配置时，正确做法是让运维看见（meta__incidents + 云函数日志），
+ *   而不是拿用户的通知通道试错。
+ * 失败计数照常落库；主播恢复后由 handleStreamSuccess 清除。
+ */
+async function handleStreamFailure(uniqueId, error) {
   const docId = `fail__${uniqueId}`
   const prev = (await getStateDoc(docId)) || {}
   const failCount = (prev.failCount || 0) + 1
@@ -382,38 +407,14 @@ async function handleStreamFailure(uniqueId, subscribers, error, config, deadlin
     failedAt
   })
 
-  const shouldAlert =
-    failCount === FAIL_ALERT_THRESHOLD ||
-    (failCount > FAIL_ALERT_THRESHOLD && failedAt - lastAlertAt > ALERT_COOLDOWN_MS)
-  if (!shouldAlert) return
-  if (deadline && Date.now() >= deadline) {
-    console.warn(`[watchLive] 本轮预算用尽，${uniqueId} 的故障告警推迟到下一轮`)
-    return
-  }
+  const shouldRecord =
+    failCount === FAIL_INCIDENT_THRESHOLD ||
+    (failCount > FAIL_INCIDENT_THRESHOLD && failedAt - lastAlertAt > FAIL_INCIDENT_COOLDOWN_MS)
+  if (!shouldRecord) return
 
   console.error(`[watchLive] ${uniqueId} 连续失败 ${failCount} 轮: ${error}`)
-  // 专用告警模板优先；未配置时回退主开播模板（并换用主模板的字段映射）
-  const alert = buildAlertDataWithFallback(config, {
-    uniqueId,
-    detail: `连续 ${failCount} 次查询失败：${String(error).slice(0, 60)}`,
-    failedAt
-  })
-  if (!alert.templateId) {
-    // 连主模板都没配：如实记录并进入冷却，别每轮刷同一条日志
-    console.warn('[watchLive] 未配置任何订阅模板，故障告警跳过（本轮告警时刻仍记冷却）')
-    await putStateDoc(docId, { lastAlertAt: failedAt })
-    return
-  }
-  await notifySubscribers(
-    subscribers,
-    alert.templateId,
-    config.page || 'pages/home/index',
-    alert.data,
-    config.miniprogramState || 'formal',
-    `故障告警 ${uniqueId}`
-  )
-  // 无论是否有人收到都记冷却：没人攒额度时 43101 是常态，
-  // 不记的话每个巡检轮都会重建告警并空刷 openapi 调用。
+  await recordStreamIncident(uniqueId, failCount, error, failedAt)
+  // 记冷却时刻：与事故去重双保险，防同一主播每小时重复写档案
   await putStateDoc(docId, { lastAlertAt: failedAt })
 }
 
@@ -590,13 +591,13 @@ async function recordOrphans(orphans) {
 }
 
 /**
- * 记一次主播级失败（含告警）。自身不抛错——单主播的落库异常不能
+ * 记一次主播级失败（含事故档案）。自身不抛错——单主播的落库异常不能
  * 拖垮整轮并发任务，也不能让失败计数双写。
  */
-async function recordStreamFailure(uniqueId, openids, error, config, deadline, stats) {
+async function recordStreamFailure(uniqueId, error, stats) {
   stats.failedStreams += 1
   try {
-    await handleStreamFailure(uniqueId, openids, error, config, deadline)
+    await handleStreamFailure(uniqueId, error)
   } catch (e) {
     console.error(`[watchLive] 失败计数落库异常 ${uniqueId}:`, e.message)
   }
@@ -618,7 +619,7 @@ async function inspectStreamers(byStreamer, config, roundStartedAt, deadline) {
     try {
       const q = await queryStatus(uniqueId)
       if (!q.ok) {
-        await recordStreamFailure(uniqueId, openids, q.error, config, deadline, stats)
+        await recordStreamFailure(uniqueId, q.error, stats)
         return
       }
       if (q.info && q.info.status === 'living') stats.livingStreams += 1
@@ -626,7 +627,7 @@ async function inspectStreamers(byStreamer, config, roundStartedAt, deadline) {
     } catch (e) {
       // 查询/判定/推送的意外异常：收敛到本主播，不让整轮 reject
       console.error(`[watchLive] 主播 ${uniqueId} 处理异常:`, e && e.message)
-      await recordStreamFailure(uniqueId, openids, (e && e.message) || String(e), config, deadline, stats)
+      await recordStreamFailure(uniqueId, (e && e.message) || String(e), stats)
     }
   })
   return stats

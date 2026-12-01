@@ -1,5 +1,6 @@
 /**
- * notify-data 单测（订阅消息 data 构造 + 告警 data 构造）。
+ * notify-data 单测（开播通知 data 构造）。
+ * 故障告警不得走订阅消息通道——这里同时守住「配置里不要再出现告警模板」。
  */
 const { test } = require('node:test');
 const assert = require('node:assert');
@@ -7,10 +8,7 @@ const assert = require('node:assert');
 const {
   formatTime,
   buildSubsData,
-  buildAlertData,
-  buildAlertDataWithFallback,
-  NOTIFY_SUPPLY,
-  ALERT_SUPPLY
+  NOTIFY_SUPPLY
 } = require('../cloudfunctions/_shared/notify-data');
 
 const INFO = {
@@ -89,70 +87,6 @@ test('NOTIFY_SUPPLY 只声明已实现的字段，防键名笔误静默丢弃', 
   ]);
 });
 
-test('buildAlertData：告警字段与时间', () => {
-  const ctx = { detail: '连续 3 次查询失败：页面结构变更', failedAt: INFO.liveStartTime };
-  const data = buildAlertData(ctx, { detail: 'thing1', failedAt: 'time2' });
-  assert.deepStrictEqual(data, {
-    thing1: { value: '连续 3 次查询失败：页面结构变更' },
-    time2: { value: '2026-10-31 20:31' }
-  });
-});
-
-test('buildAlertData：缺 detail 时不产出该键', () => {
-  const data = buildAlertData({ failedAt: INFO.liveStartTime }, { detail: 'thing1' });
-  assert.deepStrictEqual(data, {});
-});
-
-test('ALERT_SUPPLY 只声明已实现的字段', () => {
-  assert.deepStrictEqual(Object.keys(ALERT_SUPPLY).sort(), ['detail', 'failedAt']);
-});
-
-// ── 告警模板选择：专用模板优先，缺失时回退主模板 ──
-
-const MAIN_KEYS = { name: 'thing1', roomTitle: 'thing2', liveStartTime: 'time3', note: 'thing4' };
-const ALERT_CTX = {
-  uniqueId: INFO.uniqueId,
-  detail: '连续 3 次查询失败：页面结构变更',
-  failedAt: INFO.liveStartTime
-};
-
-test('buildAlertDataWithFallback：配置 alertTemplateId 时用专用模板 + alertKeys', () => {
-  const r = buildAlertDataWithFallback(
-    {
-      templateId: 'main-template',
-      alertTemplateId: 'alert-template',
-      keys: MAIN_KEYS,
-      alertKeys: { detail: 'thing1', failedAt: 'time2' }
-    },
-    ALERT_CTX
-  );
-  assert.strictEqual(r.templateId, 'alert-template');
-  assert.deepStrictEqual(r.data, {
-    thing1: { value: '连续 3 次查询失败：页面结构变更' },
-    time2: { value: '2026-10-31 20:31' }
-  });
-});
-
-test('buildAlertDataWithFallback：未配置告警模板时回退主模板，并换用主 keys（防 thing/time 错配）', () => {
-  const r = buildAlertDataWithFallback(
-    { templateId: 'main-template', alertTemplateId: '', keys: MAIN_KEYS },
-    ALERT_CTX
-  );
-  assert.strictEqual(r.templateId, 'main-template');
-  // 不能沿用 alertKeys（time2）：主模板只有 time3，错配会报 47003
-  assert.ok(!('time2' in r.data));
-  assert.deepStrictEqual(r.data.thing1, { value: '开播查询异常' });
-  assert.deepStrictEqual(r.data.time3, { value: '2026-10-31 20:31' });
-  assert.ok(r.data.thing2.value.startsWith('连续 3 次查询失败'));
-  assert.ok(r.data.thing4.value);
-});
-
-test('buildAlertDataWithFallback：两个模板都未配置 → templateId 空串（调用方跳过发送）', () => {
-  const r = buildAlertDataWithFallback({ templateId: '', alertTemplateId: '', keys: MAIN_KEYS }, ALERT_CTX);
-  assert.strictEqual(r.templateId, '');
-  assert.ok(r.data.thing1);
-});
-
 test('watch-config.json 的字段映射必须配得上实际取值器（防键名笔误静默丢字段）', () => {
   // 需要访问 fs/path，单独引入
   const fs = require('node:fs');
@@ -164,20 +98,15 @@ test('watch-config.json 的字段映射必须配得上实际取值器（防键�
     )
   );
 
-  const known = { ...NOTIFY_SUPPLY, ...ALERT_SUPPLY };
-  for (const [source, section] of [
-    [cfg.keys, 'keys'],
-    [cfg.alertKeys, 'alertKeys']
-  ]) {
-    assert.ok(source, `watch-config.json 缺少 ${section}`);
-    for (const field of Object.keys(source)) {
-      assert.ok(
-        Object.prototype.hasOwnProperty.call(known, field),
-        `${section}.${field} 在 notify-data.js 的取值器里不存在，请核对字段名拼写`
-      );
-    }
+  assert.ok(cfg.keys, 'watch-config.json 缺少 keys');
+  for (const field of Object.keys(cfg.keys)) {
+    assert.ok(
+      Object.prototype.hasOwnProperty.call(NOTIFY_SUPPLY, field),
+      `keys.${field} 在 notify-data.js 的取值器里不存在，请核对字段名拼写`
+    );
   }
-  // 注：templateId 留空 + keys 预填默认映射是有意的引导状态——
-  // 开发者从模板库拿到模板后只需填 templateId 一个字段。
-  // 这里只校验字段名拼写，不校验配置完整度。
+  // 回归守卫：故障告警不得再接回订阅消息通道。
+  // 一旦复用主模板，用户会收到冒充「开播通知」的运维告警，并消耗真实开播额度。
+  assert.strictEqual(cfg.alertTemplateId, undefined, 'watch-config 不应再配置告警订阅模板');
+  assert.strictEqual(cfg.alertKeys, undefined, 'watch-config 不应再配置告警字段映射');
 });

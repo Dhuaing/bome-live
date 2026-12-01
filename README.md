@@ -45,7 +45,7 @@
 │  ├─ getStreamerStatus/          抓抖音 SSR 查询开播状态（带 25s 缓存）
 │  ├─ getUserFollows/             读云数据库 follows 集合（按 openid 隔离）
 │  ├─ toggleFollow/               写云数据库 follows 集合
-│  ├─ watchLive/                  定时巡检 + 订阅消息推送 + 故障告警（见 docs/开播提醒云化方案.md）
+│  ├─ watchLive/                  定时巡检 + 订阅消息推送 + 失败事故档案（见 docs/开播提醒云化方案.md）
 │  ├─ notifyQuota/                订阅额度账本（攒额度/扣额度）
 │  ├─ guardian/                   云端自检（每日定时，写 meta__guardian 等元文档）
 │  └─ metaReader/                 运维读数专用（值班脚本读云端自检数据）
@@ -113,7 +113,8 @@ SUBS_TEMPLATE_ID=your-tmplId npm run build:weapp   # 小程序端「开启提醒
 
 - **数据源单一**：完全依赖抓取抖音 SSR 页面。抖音改版会导致查询失效，
   届时需调整 `cloudfunctions/getStreamerStatus/index.js` 里的 `extractEscapedObject` 解析逻辑。
-  连续失败 ≥3 轮时云端会主动推送故障告警（需用户攒过订阅额度）。
+  连续失败 ≥3 轮时写入 `meta__incidents`（值班日志/健康摘要可见），
+  **不会消耗用户订阅额度，也不会冒充开播通知**。
 - **提醒额度依赖授权**：个人小程序只有一次性订阅消息，
   用户每次在小程序里点「开启」攒一条推送额度，没攒过额度收不到。
 - **两链路勿同开**：云端 watchLive 与本机 watch-live.js 状态互不同步，同开会对同一场直播重复推送。
