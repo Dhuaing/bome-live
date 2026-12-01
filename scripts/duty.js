@@ -155,6 +155,15 @@ function fmtCloudSection(cloud) {
   if (m.startedAt) {
     lines.push(`- 上一轮指标：主机 ${m.streamers} / 记录 ${m.records} / 推送 ${m.pushed} / 失败 ${m.failedStreams} / 孤儿 ${m.orphans ?? 'n/a'}`);
   }
+  const au = d.audit || {};
+  const auditList = Array.isArray(au.list) ? au.list : [];
+  if (auditList.length > 0) {
+    const a0 = auditList[0];
+    lines.push(
+      `- 最近判定审计：${a0.reason || '?'} / ${a0.uniqueId || '?'} @ ${new Date(Number(a0.at) || 0).toLocaleString('zh-CN')}` +
+      `（notify=${a0.notify}，result=${a0.result || '?'}）`
+    );
+  }
   const o = d.orphans || {};
   if (o.count > 0) {
     lines.push(`- ⚠️ 无主关注 ${o.count} 条：${(o.uniqueIds || []).join(', ')}`);
