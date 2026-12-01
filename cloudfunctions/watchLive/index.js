@@ -23,6 +23,7 @@ const db = cloud.database()
 const { evaluate, shouldAuditDecision } = require('./_shared/watch-rules')
 const { buildSubsData } = require('./_shared/notify-data')
 const { isDuplicateIncident } = require('./_shared/incidents')
+const { MAX_AUDIT, buildAuditEntry, mergeAuditList } = require('./_shared/audit')
 const { decideCooldownMinutes } = require('./_shared/pacing')
 const { commitEvent } = require('./_shared/quota-ledger')
 const { decideGuardianHeal } = require('./_shared/watchdog')
@@ -43,6 +44,8 @@ const METRICS_DOC = 'meta__metrics'
 const INCIDENTS_DOC = 'meta__incidents'
 /** 事故档案上限（与 guardian 一致，防持续异常刷满挤掉新事故） */
 const MAX_INCIDENTS = 50
+/** 判定审计档案：最近 MAX_AUDIT 条值得复盘的判定（无 openid，独立于 CLS 保留期） */
+const AUDIT_DOC = 'meta__audit'
 /** 轮级互斥锁：同一时刻只允许一轮巡检在跑（guardian healWatch 补调与定时轮并发时防双推送双扣额度） */
 const LOCK_DOC = 'meta__lock'
 /** 轮锁自动过期：持锁轮被杀（实例回收/超时）后，最多这么久就有下一轮能接手 */
@@ -419,7 +422,7 @@ async function handleStreamFailure(uniqueId, error) {
 }
 
 /** 一个主播的查询成功处理：清失败计数，逐用户判定 + 推送 */
-async function handleStreamSuccess(uniqueId, subscribers, info, config, roundStartedAt, deadline) {
+async function handleStreamSuccess(uniqueId, subscribers, info, config, roundStartedAt, deadline, auditEntries = []) {
   await removeStateDoc(`fail__${uniqueId}`)
 
   let pushed = 0
@@ -436,7 +439,21 @@ async function handleStreamSuccess(uniqueId, subscribers, info, config, roundSta
 
     // 记录状态转场与会触发提醒的判定，便于从云函数日志复盘误报。
     // 不写 openid、完整直播间标题或订阅额度；uniqueId 是公开主播标识。
-    if (shouldAuditDecision(prev, decision, notify)) {
+    const auditWorthy = shouldAuditDecision(prev, decision, notify)
+    /** 同一条判定同时写 CLS 日志与 meta__audit（两条通道，隐私字段一致） */
+    const recordAudit = (result, errCode) => {
+      if (!auditWorthy) return
+      auditEntries.push(buildAuditEntry({
+        roundAt: roundStartedAt,
+        uniqueId,
+        decision,
+        notify,
+        result,
+        errCode,
+        at: decision.checkedAt
+      }))
+    }
+    if (auditWorthy) {
       console.log('[watchLive] 判定审计:', JSON.stringify({
         uniqueId,
         // 本轮巡检起点 + 本条判定时刻：让单行日志自带「哪一轮、什么时候」
@@ -460,6 +477,7 @@ async function handleStreamSuccess(uniqueId, subscribers, info, config, roundSta
 
     if (!notify) {
       // 不推送：无副作用，直接落状态
+      recordAudit('not-pushed', 0)
       await putStateDoc(docId, { openid, uniqueId, ...next })
       continue
     }
@@ -483,20 +501,24 @@ async function handleStreamSuccess(uniqueId, subscribers, info, config, roundSta
     )
     if (r.ok) {
       pushed += 1
+      recordAudit('sent', 0)
       console.log('[watchLive] 提醒发送结果:', JSON.stringify({ uniqueId, roundAt: roundStartedAt, result: 'sent', errCode: 0 }))
       await recordQuotaEvent(openid, 'spend')
       await putStateDoc(docId, { openid, uniqueId, ...next })
     } else if (r.errCode === 43101) {
       // 平台确认没有额度：账本归零校准（防账本虚高）
+      recordAudit('no-quota', r.errCode)
       console.warn('[watchLive] 提醒发送结果:', JSON.stringify({ uniqueId, roundAt: roundStartedAt, result: 'no-quota', errCode: r.errCode, errMsg: String(r.errMsg || '').slice(0, 120) }))
       await recordQuotaEvent(openid, 'zero')
       await putStateDoc(docId, { openid, uniqueId, ...next })
     } else if (r.errCode === 'CONFIG' || r.errCode === 200014 || r.errCode === 47003) {
+      recordAudit('failed-final', r.errCode)
       console.warn('[watchLive] 提醒发送结果:', JSON.stringify({ uniqueId, roundAt: roundStartedAt, result: 'failed-final', errCode: r.errCode, errMsg: String(r.errMsg || '').slice(0, 120) }))
       console.error(`[watchLive] 推送配置问题(${r.errCode})，落状态并跳过本主播后续用户以防刷量`)
       await putStateDoc(docId, { openid, uniqueId, ...next })
       break
     } else {
+      recordAudit('failed-retryable', r.errCode)
       console.warn('[watchLive] 提醒发送结果:', JSON.stringify({ uniqueId, roundAt: roundStartedAt, result: 'failed-retryable', errCode: r.errCode, errMsg: String(r.errMsg || '').slice(0, 120) }))
       console.warn(`[watchLive] 推送失败 err=${r.errCode}（状态未落，下轮重试）`)
     }
@@ -608,7 +630,7 @@ async function recordStreamFailure(uniqueId, error, stats) {
  * deadline 到点后剩余主播只计入 skippedStreamers，不查询、不写状态，
  * 下一轮按旧 prev 重判即可（不会漏推送，只是晚一轮）。
  */
-async function inspectStreamers(byStreamer, config, roundStartedAt, deadline) {
+async function inspectStreamers(byStreamer, config, roundStartedAt, deadline, auditEntries) {
   const stats = { pushed: 0, failedStreams: 0, livingStreams: 0, skippedStreamers: 0 }
   await mapLimit(Array.from(byStreamer.entries()), STREAMER_CONCURRENCY, async ([uniqueId, openidSet]) => {
     if (Date.now() >= deadline) {
@@ -623,7 +645,15 @@ async function inspectStreamers(byStreamer, config, roundStartedAt, deadline) {
         return
       }
       if (q.info && q.info.status === 'living') stats.livingStreams += 1
-      stats.pushed += await handleStreamSuccess(uniqueId, openids, q.info, config, roundStartedAt, deadline)
+      stats.pushed += await handleStreamSuccess(
+        uniqueId,
+        openids,
+        q.info,
+        config,
+        roundStartedAt,
+        deadline,
+        auditEntries
+      )
     } catch (e) {
       // 查询/判定/推送的意外异常：收敛到本主播，不让整轮 reject
       console.error(`[watchLive] 主播 ${uniqueId} 处理异常:`, e && e.message)
@@ -634,7 +664,7 @@ async function inspectStreamers(byStreamer, config, roundStartedAt, deadline) {
 }
 
 /** 落本轮结果：日志 + 下一轮冷却 + 运行指标 */
-async function finishRound({ config, roundStartedAt, followsCount, byStreamer, orphans, pacing, stats }) {
+async function finishRound({ config, roundStartedAt, followsCount, byStreamer, orphans, pacing, stats, auditEntries }) {
   console.log(
     `[watchLive] 本轮完成：主播 ${byStreamer.size} 个 / 用户记录 ${followsCount} 条，推送 ${stats.pushed} 条（roundAt=${roundStartedAt}）`
   )
@@ -677,6 +707,18 @@ async function finishRound({ config, roundStartedAt, followsCount, byStreamer, o
     mode,
     nextCooldownMinutes: cooldownMinutes
   })
+
+  // 判定审计落库：只写「值得复盘」的条目，一轮最多写一次。
+  // 独立于 CLS 日志保留期；失败不影响本轮结果。
+  if (Array.isArray(auditEntries) && auditEntries.length > 0) {
+    try {
+      const prevAudit = await getStateDoc(AUDIT_DOC)
+      const list = mergeAuditList(prevAudit && prevAudit.list, auditEntries, MAX_AUDIT)
+      await putStateDoc(AUDIT_DOC, { list, updatedAt: Date.now() })
+    } catch (e) {
+      console.warn('[watchLive] 写判定审计档案失败:', e.message)
+    }
+  }
 
   return {
     code: 0,
@@ -735,7 +777,8 @@ async function runRound(config, roundStartedAt) {
   if (orphans.length > 0) await recordOrphans(orphans)
 
   // ── 4) 查询 + 判定（有限并发 + 轮级 deadline） ──
-  const stats = await inspectStreamers(byStreamer, config, roundStartedAt, deadline)
+  const auditEntries = []
+  const stats = await inspectStreamers(byStreamer, config, roundStartedAt, deadline, auditEntries)
 
   // ── 5) 落结果并自我调优 ──
   return finishRound({
@@ -745,6 +788,7 @@ async function runRound(config, roundStartedAt) {
     byStreamer,
     orphans,
     pacing,
-    stats
+    stats,
+    auditEntries
   })
 }

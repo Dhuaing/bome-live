@@ -19,7 +19,7 @@ cloud.init({ env: cloud.DYNAMIC_CURRENT_ENV })
 const { summarizeHealth } = require('./_shared/watchdog')
 const { readDocOrNull } = require('./_shared/state-doc')
 
-const META_IDS = ['meta__guardian', 'meta__incidents', 'meta__pacing', 'meta__metrics', 'meta__orphans', 'meta__lock', 'meta__watchdog']
+const META_IDS = ['meta__guardian', 'meta__incidents', 'meta__pacing', 'meta__metrics', 'meta__orphans', 'meta__lock', 'meta__watchdog', 'meta__audit']
 
 /** 轮锁读数不需要整个文档，只留排障关心的字段（token 不外泄也无意义） */
 function presentDoc(id, data) {
