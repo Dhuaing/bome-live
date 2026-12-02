@@ -63,26 +63,16 @@ function applyLedgerEvent(doc, event) {
 }
 
 /**
- * 判断 add 报错是否「_id 已存在」（并发首档创建的冲突信号）。
+ * 注意：这里**不按错误文案判断「主键已存在」**。
  *
- * 线上真实错误（2026-12-02 抓包）：
- *   errCode: -502001
- *   errMsg: 'collection.add:fail -502001 database request fail. [FailedOperation.Insert]
- *            bulk write error: [{[{E11000 duplicate key error collection: ... dup key: { _id: "..." }}]}, {<nil>}]'
- * 重复键信号只在 errMsg 里，errCode 是通用的 -502001。只取 errCode（旧实现的
- * `errCode !== undefined ? errCode : errMsg`）会永远匹配不到 duplicate，
- * 把「账本已存在」当成真失败——表现为老用户攒额度一直失败、余额不再增长。
+ * 2026-12-02 的线上事故：add 冲突时 errCode 是通用 -502001、
+ * duplicate 只在 errMsg 里；旧实现用 `errCode !== undefined ? errCode : errMsg`
+ * 取值，永远匹配不到 duplicate，把「账本已存在」当真失败，老用户攒额度全线失败。
  *
- * 判据只认真正指向「键冲突」的文本；不要用宽泛的 exists，
- * 否则 "collection not exists" 这类真错误会被吞成重复键。
+ * 现在的判据是行为验证：add 失败后尝试对 `_id` 做一次原子 update，
+ * 命中 1 行 = 文档确实存在（并发首建/已存在）；命中 0 行 = 文档真的不存在，
+ * 原始错误才是真失败。这样即使微信换错误文案/错误码也不会误判。
  */
-function isDupKeyError(e) {
-  const parts = [e && e.errCode, e && e.errMsg, e && e.message]
-    .filter((x) => x !== undefined && x !== null && x !== '')
-    .map(String);
-  const s = parts.length ? parts.join(' ') : String(e);
-  return /E11000|duplicate key|already exists|已存在/i.test(s);
-}
 
 /** 判断 get 报错是否「文档不存在」——必须与网络抖动等其他读失败严格区分 */
 function isNotExistError(e) {
@@ -129,18 +119,35 @@ async function commitEvent(db, collName, openid, event) {
     }
   }
 
+  /**
+   * add 失败后的复验：对 `_id` 做一次原子 update，命中说明文档存在。
+   * - 返回 true：文档确实存在（add 只是撞主键/并发首建），调用方继续按语义记账
+   * - 返回 false：update 也没命中（文档不存在 / 集合缺失 / 权限 / 网络），
+   *   调用方必须把原始 add 错误抛出，绝不把真失败吞掉
+   */
+  async function updateExisting(patch) {
+    try {
+      const r = await coll.doc(openid).update({ data: patch });
+      return !!(r && r.stats && r.stats.updated > 0);
+    } catch (e) {
+      return false;
+    }
+  }
+
   if (type === 'earn') {
     // 首档创建（全新账本 = quota 1）：自定义 _id 直接 add
     try {
       await coll.add({ data: { _id: openid, quota: 1, totalEarned: 1, totalSpent: 0, updatedAt: at } });
       return { quota: 1, totalEarned: 1, totalSpent: 0 };
     } catch (e) {
-      if (!isDupKeyError(e)) throw e;
-      // 并发下文档已被他人建立 → 退回原子 inc
+      // 不判错误文案：文档已存在 → 原子 +1；不存在 → 原始错误才是真失败
+      const ok = await updateExisting({
+        quota: _.inc(1),
+        totalEarned: _.inc(1),
+        updatedAt: at
+      });
+      if (!ok) throw e;
     }
-    await coll.doc(openid).update({
-      data: { quota: _.inc(1), totalEarned: _.inc(1), updatedAt: at }
-    });
     return await readBack();
   }
 
@@ -153,18 +160,20 @@ async function commitEvent(db, collName, openid, event) {
 
     // updated=0：余额本来就是 0（账本偏低），或文档不存在
     const prev = await readQuotaDoc(db, collName, openid); // 读失败会抛，绝不静默
-    if (!prev) {
-      // 平台已扣而账本缺失：建档 quota=0、totalSpent=1（宁虚低方向）
-      try {
-        await coll.add({ data: { _id: openid, quota: 0, totalEarned: 0, totalSpent: 1, updatedAt: at } });
-        return { quota: 0, totalEarned: 0, totalSpent: 1 };
-      } catch (e) {
-        if (!isDupKeyError(e)) throw e;
-        // 并发首建冲突 → 退回 inc 累计
-      }
+    if (prev) {
+      // 余额 0：扣不到负，只记累计推送数（quota 保持 0）
+      await coll.doc(openid).update({ data: { totalSpent: _.inc(1), updatedAt: at } });
+      return await readBack();
     }
-    // 余额 0：扣不到负，只记累计推送数（quota 保持 0）
-    await coll.doc(openid).update({ data: { totalSpent: _.inc(1), updatedAt: at } });
+    // 平台已扣而账本缺失：建档 quota=0、totalSpent=1（宁虚低方向）
+    try {
+      await coll.add({ data: { _id: openid, quota: 0, totalEarned: 0, totalSpent: 1, updatedAt: at } });
+      return { quota: 0, totalEarned: 0, totalSpent: 1 };
+    } catch (e) {
+      // 并发首建冲突 → 只累计 totalSpent；文档确实不存在 → 抛原始错误
+      const ok = await updateExisting({ totalSpent: _.inc(1), updatedAt: at });
+      if (!ok) throw e;
+    }
     return await readBack();
   }
 
@@ -181,9 +190,9 @@ async function commitEvent(db, collName, openid, event) {
         data: { _id: openid, quota: 0, totalEarned: 0, totalSpent: 0, correctedAt: at, updatedAt: at }
       });
     } catch (e) {
-      if (!isDupKeyError(e)) throw e;
-      // 并发首建冲突 → 补一次归零（幂等）
-      await coll.doc(openid).update({ data: { quota: 0, correctedAt: at, updatedAt: at } });
+      // 并发首建冲突 → 补一次归零（幂等）；文档确实不存在 → 抛原始错误
+      const ok = await updateExisting({ quota: 0, correctedAt: at, updatedAt: at });
+      if (!ok) throw e;
     }
     return await readBack();
   }
@@ -191,4 +200,4 @@ async function commitEvent(db, collName, openid, event) {
   throw new Error(`未知账本事件类型: ${type}`);
 }
 
-module.exports = { applyLedgerEvent, readQuotaDoc, commitEvent, isDupKeyError };
+module.exports = { applyLedgerEvent, readQuotaDoc, commitEvent };

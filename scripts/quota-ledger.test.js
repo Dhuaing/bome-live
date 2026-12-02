@@ -273,3 +273,29 @@ test('commitEvent earn：集合不存在不是重复键，必须抛错（不许�
   };
   await assert.rejects(() => commitEvent(db, 'subs', 'u1', { type: 'earn' }), /not exists/);
 });
+
+// 判据不看错误文案：只要文档确实存在就记账，不存在就抛错。
+// 这样微信改错误码/文案都不会再把「已存在」误判成失败（2026-12-02 事故根因）。
+test('commitEvent earn：add 报错文案完全不含重复键字样，文档存在时仍必须 +1', async () => {
+  const db = makeDb({ subs: { u1: { _id: 'u1', quota: 3, totalEarned: 3, totalSpent: 1 } } });
+  db.collection('subs').add = async () => {
+    const e = new Error('internal error');
+    e.errCode = -1;
+    e.errMsg = 'database request fail';
+    throw e;
+  };
+  const next = await commitEvent(db, 'subs', 'u1', { type: 'earn' });
+  assert.strictEqual(next.quota, 4);
+  assert.strictEqual(next.totalEarned, 4);
+});
+
+test('commitEvent earn：文案写着 already exists 但文档不存在，必须抛错（文案不能骗过判据）', async () => {
+  const db = makeDb();
+  db.collection('subs').add = async () => {
+    const e = new Error('document already exists');
+    e.errMsg = 'document already exists';
+    throw e;
+  };
+  await assert.rejects(() => commitEvent(db, 'subs', 'u1', { type: 'earn' }), /already exists/);
+});
+

@@ -21,7 +21,7 @@ const QUOTA_COLLECTION = 'subsQuota'
 /** earn 幂等占位集合：一个 requestId 一条，用完即留（审计 + 防重放） */
 const EVENTS_COLLECTION = 'subsQuotaEvents'
 const { ensureCollection } = require('./_shared/ensure-collection')
-const { readQuotaDoc, commitEvent, isDupKeyError } = require('./_shared/quota-ledger')
+const { readQuotaDoc, commitEvent } = require('./_shared/quota-ledger')
 
 /** action 白名单：未知 action 一律拒绝，不再兜底成 get（防误用/探测） */
 const ALLOWED_ACTIONS = new Set(['get', 'earn'])
@@ -60,17 +60,25 @@ exports.main = async (event) => {
       const requestId = event && event.requestId
       if (isValidRequestId(requestId)) {
         await ensureCollection(db, EVENTS_COLLECTION)
+        const eventId = `${OPENID}__${requestId}`
         try {
           await db.collection(EVENTS_COLLECTION).add({
-            data: { _id: `${OPENID}__${requestId}`, type: 'earn', createdAt: Date.now() }
+            data: { _id: eventId, type: 'earn', createdAt: Date.now() }
           })
         } catch (e) {
-          if (isDupKeyError(e)) {
-            // 同一次 accept 已经记过账：直接回读当前账本返回
-            const dup = await readQuotaDoc(db, QUOTA_COLLECTION, OPENID)
-            return { code: 0, message: 'duplicate-earn-ignored', data: ledgerPayload(dup) }
+          // 不按错误文案判重（2026-12-02 教训）：直接查幂等占位档是否真的存在。
+          // 查不到（网络抖动等）时宁可本次失败，也绝不重复记账。
+          let existed = false
+          try {
+            const r = await db.collection(EVENTS_COLLECTION).doc(eventId).get()
+            existed = !!(r && r.data)
+          } catch (e2) {
+            existed = false
           }
-          throw e
+          if (!existed) throw e
+          // 同一次 accept 已经记过账：直接回读当前账本返回
+          const dup = await readQuotaDoc(db, QUOTA_COLLECTION, OPENID)
+          return { code: 0, message: 'duplicate-earn-ignored', data: ledgerPayload(dup) }
         }
       } else {
         console.warn('[notifyQuota] earn 缺少/非法 requestId，退化为非幂等记账（旧前端兼容）')
