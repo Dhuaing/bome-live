@@ -146,6 +146,14 @@ function fmtCloudSection(cloud) {
   } else {
     lines.push('- 待处理事故：无（meta__incidents 空或未产生）');
   }
+  // 额度记账失败单独拎一行：这是用户资产链路，出现即异常，别混在一堆事故里
+  const quotaInc = inc.filter((x) => x && x.type === 'quota-earn-fail');
+  if (quotaInc.length) {
+    const last = quotaInc[0];
+    lines.push(
+      `- ⚠️ 额度记账失败 ${quotaInc.length} 条（最近 ${new Date(Number(last.at) || 0).toLocaleString('zh-CN')}）：${last.detail || ''}`
+    );
+  }
   const p = d.pacing || {};
   if (p.lastRoundAt) {
     const ageMin = Math.round((Date.now() - Number(p.lastRoundAt)) / 60000);

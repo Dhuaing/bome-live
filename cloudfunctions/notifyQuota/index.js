@@ -22,6 +22,8 @@ const QUOTA_COLLECTION = 'subsQuota'
 const EVENTS_COLLECTION = 'subsQuotaEvents'
 const { ensureCollection } = require('./_shared/ensure-collection')
 const { readQuotaDoc, commitEvent } = require('./_shared/quota-ledger')
+const { recordQuotaIncident } = require('./_shared/quota-incident')
+const { withTimeout } = require('./_shared/concurrency')
 
 /** action 白名单：未知 action 一律拒绝，不再兜底成 get（防误用/探测） */
 const ALLOWED_ACTIONS = new Set(['get', 'earn'])
@@ -51,10 +53,14 @@ exports.main = async (event) => {
     return { code: -1, message: `未知 action: ${action}`, data: null }
   }
 
+  // 失败阶段只用于事故档（earn-event=幂等占位 / earn-commit=账本提交）
+  let stage = 'earn'
+
   try {
     await ensureCollection(db, QUOTA_COLLECTION)
 
     if (action === 'earn') {
+      stage = 'earn-event'
       // 前端刚收到一次「允许」（随带调用，账本 +1）。
       // 幂等占位：同一 requestId 只记一次（重试/双击/网络重发不双记账）
       const requestId = event && event.requestId
@@ -84,6 +90,7 @@ exports.main = async (event) => {
         console.warn('[notifyQuota] earn 缺少/非法 requestId，退化为非幂等记账（旧前端兼容）')
       }
 
+      stage = 'earn-commit'
       const next = await commitEvent(db, QUOTA_COLLECTION, OPENID, { type: 'earn' })
       return { code: 0, message: 'earned', data: next ? ledgerPayload(next) : null }
     }
@@ -92,6 +99,19 @@ exports.main = async (event) => {
     return { code: 0, message: 'ok', data: ledgerPayload(doc) }
   } catch (err) {
     console.error('[notifyQuota] error:', err)
+    // 记账失败要留内部证据：写事故档（duty 值班报告消费）。
+    // best-effort + 2s 超时：事故记录失败绝不改变返回码，也不让用户多等。
+    if (action === 'earn') {
+      try {
+        await withTimeout(
+          recordQuotaIncident(db, { stage, err, openid: OPENID, at: Date.now() }),
+          2000,
+          'quota-incident-timeout'
+        )
+      } catch (e) {
+        console.warn('[notifyQuota] 事故记录写入失败:', e && (e.message || e))
+      }
+    }
     return { code: -1, message: err.message || '额度账本操作失败', data: null }
   }
 }

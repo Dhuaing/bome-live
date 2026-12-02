@@ -1,6 +1,7 @@
 import Taro from '@tarojs/taro';
 import { SUBS_TEMPLATE_ID } from '@/constants/notify';
 import { earnQuota } from './notifyQuota';
+import { reportClientError } from './reportError';
 
 export type NotifyPermissionResult = 'accepted' | 'rejected' | 'unavailable';
 
@@ -58,6 +59,9 @@ export async function requestLiveNotifyPermission(
         show('已开启开播提醒', 'success');
       } else {
         show('已开启提醒，额度同步暂未完成');
+        // 服务端能记的失败已由 notifyQuota 写事故档；这里兜底「函数调用级」失败
+        // （超时/OOM 时服务端自己写不了），复用 guardian 的 clientError 通道。
+        reportClientError('quota-earn', new Error('额度同步失败'));
       }
       return 'accepted';
     }
