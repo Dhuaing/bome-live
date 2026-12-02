@@ -240,3 +240,36 @@ test('commitEvent：未知事件类型抛错（不再静默不动账本）', asy
   const db = makeDb({ subs: { u1: { _id: 'u1', quota: 1, totalEarned: 1, totalSpent: 0 } } });
   await assert.rejects(() => commitEvent(db, 'subs', 'u1', { type: 'mystery' }), /未知账本事件/);
 });
+
+/** 线上真实重复键错误形状：errCode 是通用的 -502001，duplicate 只在 errMsg 里 */
+function makeRealDupError(id) {
+  const e = new Error('database request fail');
+  e.errCode = -502001;
+  e.errMsg =
+    `collection.add:fail -502001 database request fail. [FailedOperation.Insert] ` +
+    `bulk write error: [{[{E11000 duplicate key error collection: tnt-x.subsQuota ` +
+    `index: _id_ dup key: { _id: "${id}" }}]}, {<nil>}]`;
+  return e;
+}
+
+test('commitEvent earn：真实重复键错误必须走 inc（回归：errCode 不能盖掉 errMsg）', async () => {
+  const db = makeDb({ subs: { u1: { _id: 'u1', quota: 3, totalEarned: 3, totalSpent: 1 } } });
+  db.collection('subs').add = async () => {
+    throw makeRealDupError('u1');
+  };
+  const next = await commitEvent(db, 'subs', 'u1', { type: 'earn' });
+  assert.strictEqual(next.quota, 4);
+  assert.strictEqual(next.totalEarned, 4);
+  assert.strictEqual(next.totalSpent, 1);
+});
+
+test('commitEvent earn：集合不存在不是重复键，必须抛错（不许吞成已存在）', async () => {
+  const db = makeDb();
+  db.collection('subs').add = async () => {
+    const e = new Error('database collection not exists');
+    e.errCode = -502005;
+    e.errMsg = 'database collection not exists';
+    throw e;
+  };
+  await assert.rejects(() => commitEvent(db, 'subs', 'u1', { type: 'earn' }), /not exists/);
+});

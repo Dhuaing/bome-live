@@ -88,6 +88,7 @@ node scripts/watch-live.js --reset
 
 | # | 坑 | 症状 | 解法/要点 |
 |---|---|---|---|
+| 34 | **错误码优先取值＝重复键误判成真失败，老用户额度永久不再增长** | `isDupKeyError` 写成 `e.errCode !== undefined ? e.errCode : e.errMsg`；云开发 add 冲突的真实形状是 `errCode:-502001`（通用失败）+ `errMsg` 含 `E11000 duplicate key`。取错分支后永远匹配不到 duplicate，账本已存在的用户每次 `earn` 都被当失败抛出，前端提示「额度同步暂未完成」，`totalEarned` 冻住（2026-11-17 引入，12-02 用户报告才发现） | 判据拼接 `errCode/errMsg/message` 全量匹配，只认 `E11000|duplicate key|already exists|已存在`；去掉裸 `exists`（会把「collection not exists」吞成重复键）。单测用线上真实错误形状钉住：add 冲突→inc、集合不存在→抛错 |
 | 33 | **判定审计只记状态转场＝「为什么没推」永远不可复盘** | 审计条件 `!prev || notify || prev.status !== currentStatus` 会漏掉 living→living 且 notify=false 的两类关键判定：`living-same-session-merge`（create_time 漂移 5~90min、标题相同）与 `living-time-missing`（开播时间缺失）；抖音数据波动时无法证明「该推没推 / 不该推没推」 | 抽 `_shared/watch-rules.js` 的 `shouldAuditDecision`：首见/推送/状态转场必记，另记 `living-same-session-merge` 与 `living-time-missing`；`living-time-noise` 不记防刷屏。同时落 `meta__audit`（最近 100 条，无 openid），验收不依赖 CLS 保留期。单测钉住四类条件 |
 | 32 | **故障告警借用开播模板＝冒充开播通知 + 烧掉真实提醒额度** | 日常触发：关注的主播改抖音号/注销/被封 → `getStreamerStatus` 拿不到 roomInfo 抛错 → watchLive 连续 3 轮记失败 → 回退主模板发订阅消息。用户收到一条「开播查询异常」，模板字段却是达人/直播间/开播时间，观感就是开播通知；且额度是模板级全局池，会挤掉真实开播提醒。| 失败只写 `meta__incidents`（`stream-fail:<uniqueId>`，1h 去重）+ 云函数日志；健康摘要/值班脚本消费。订阅消息通道只服务真实开播。移除 `notify-data` 的 alert 构造器、`watch-config` 的 `alertTemplateId/alertKeys`，并在单测里守卫它们不得回归 |
 | 31 | **ErrorBoundary 重试无上限＝确定性错误无限复崩** | `handleRetry` 只清 `hasError`；同一渲染错误会立刻再次触发，用户点「重试」后错误页闪一下又回来 | 状态加 `retryCount` + `MAX_RETRIES=2`；达到上限收起重试按钮、只留「回首页」；回首页同时重置计数 |

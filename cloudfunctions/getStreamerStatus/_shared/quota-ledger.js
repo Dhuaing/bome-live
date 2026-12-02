@@ -62,10 +62,26 @@ function applyLedgerEvent(doc, event) {
   }
 }
 
-/** 判断 add 报错是否「_id 已存在」（并发首档创建的冲突信号） */
+/**
+ * 判断 add 报错是否「_id 已存在」（并发首档创建的冲突信号）。
+ *
+ * 线上真实错误（2026-12-02 抓包）：
+ *   errCode: -502001
+ *   errMsg: 'collection.add:fail -502001 database request fail. [FailedOperation.Insert]
+ *            bulk write error: [{[{E11000 duplicate key error collection: ... dup key: { _id: "..." }}]}, {<nil>}]'
+ * 重复键信号只在 errMsg 里，errCode 是通用的 -502001。只取 errCode（旧实现的
+ * `errCode !== undefined ? errCode : errMsg`）会永远匹配不到 duplicate，
+ * 把「账本已存在」当成真失败——表现为老用户攒额度一直失败、余额不再增长。
+ *
+ * 判据只认真正指向「键冲突」的文本；不要用宽泛的 exists，
+ * 否则 "collection not exists" 这类真错误会被吞成重复键。
+ */
 function isDupKeyError(e) {
-  const s = String((e && (e.errCode !== undefined ? e.errCode : e.errMsg)) || (e && e.message) || e);
-  return /exists|duplicate|602|duplicate key/i.test(s);
+  const parts = [e && e.errCode, e && e.errMsg, e && e.message]
+    .filter((x) => x !== undefined && x !== null && x !== '')
+    .map(String);
+  const s = parts.length ? parts.join(' ') : String(e);
+  return /E11000|duplicate key|already exists|已存在/i.test(s);
 }
 
 /** 判断 get 报错是否「文档不存在」——必须与网络抖动等其他读失败严格区分 */
