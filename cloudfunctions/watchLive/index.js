@@ -3,7 +3,8 @@
 // 取代本机 scripts/watch-live.js 的「必须开机」限制：
 // - 每分钟由云开发定时触发器唤起（见 config.json triggers）
 // - 跨用户读取云数据库 follows 集合（巡检的本职就是所有用户）
-// - 状态查询复用 getStreamerStatus（云函数间调用，它自带 25s 缓存）
+// - 状态查询复用 getStreamerStatus（云函数间调用，它自带 90s 缓存；
+//   这里传 fresh=true 强制拿最新状态，避免缓存拖慢开播判定）
 // - 判定复用 _shared/watch-rules（与本机脚本同一套规则）
 // - 推送走微信订阅消息（一次性订阅：用户在小程序里点过「允许」才有额度）
 // - 连续失败达到阈值记一条事故（只落日志/档案，不占用用户的通知额度）
@@ -296,15 +297,16 @@ async function watchGuardian(now) {
 // ────────────────────────── 状态查询 ──────────────────────────
 
 /**
- * 通过云函数间调用复用 getStreamerStatus（含其 SSR 解析与 25s 缓存）。
- * 失败返回 { ok: false, error }，由调用方决定降级策略。
+ * 通过云函数间调用复用 getStreamerStatus（含其 SSR 解析与 90s 缓存）。
+ * 巡检查询要最新状态，传 fresh=true 跳过缓存；失败返回 { ok: false, error }，
+ * 由调用方决定降级策略。
  */
 async function queryStatus(uniqueId) {
   try {
     const res = await withTimeout(
       cloud.callFunction({
         name: 'getStreamerStatus',
-        data: { uniqueId }
+        data: { uniqueId, fresh: true }
       }),
       QUERY_TIMEOUT_MS,
       `查询超时（>${QUERY_TIMEOUT_MS / 1000}s）`

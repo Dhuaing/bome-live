@@ -249,6 +249,8 @@ const { parseParams } = require('./_shared/parseParams')
 const { classifyRoomStatus } = require('./_shared/douyin')
 // 进程内限流（纯逻辑，见 _shared/rate-limit.js）
 const { createRateLimiter } = require('./_shared/rate-limit')
+// 结果缓存 + 单飞（纯逻辑，见 _shared/result-cache.js）
+const { createResultCache } = require('./_shared/result-cache')
 
 /**
  * 防刷：单用户 240/min、单实例 600/min。
@@ -268,31 +270,14 @@ const rateLimiter = createRateLimiter({
  * 每次查询要抓 2 个页面（首页拿 cookie + 直播间页），而前端有多个页面
  * 会查同一个主播。没有缓存时请求量会成倍放大，很容易触发抖音风控。
  *
- * 云函数实例在热启动期间复用同一进程，模块级 Map 可以跨调用生效；
- * 冷启动会清空，属于可接受的降级（只是少命中一次缓存）。
+ * TTL 必须大于前端轮询间隔（首页 60s）：旧值 25s 会让每一轮轮询都
+ * 恰好错过缓存、各自回源。巡检侧（watchLive）传 fresh=true 强制拿最新
+ * 状态，并顺手把缓存刷新，用户侧多数请求直接吃缓存。
+ *
+ * 并发去重见 _shared/result-cache.js：同实例内过期瞬间只回源一次。
+ * 冷启动/跨实例仍是进程内缓存，实例数就是并发回源的上限。
  */
-const CACHE_TTL_MS = 25 * 1000
-const CACHE_MAX_ENTRIES = 200
-const resultCache = new Map()
-
-function getCached(uniqueId) {
-  const entry = resultCache.get(uniqueId)
-  if (!entry) return null
-  if (Date.now() - entry.at > CACHE_TTL_MS) {
-    resultCache.delete(uniqueId)
-    return null
-  }
-  return entry.info
-}
-
-function setCached(uniqueId, info) {
-  // 简单的容量控制，避免长期运行累积
-  if (resultCache.size >= CACHE_MAX_ENTRIES) {
-    const oldest = resultCache.keys().next().value
-    if (oldest !== undefined) resultCache.delete(oldest)
-  }
-  resultCache.set(uniqueId, { info, at: Date.now() })
-}
+const resultCache = createResultCache({ ttlMs: 90 * 1000, maxEntries: 200 })
 
 exports.main = async (event) => {
   try {
@@ -324,9 +309,13 @@ exports.main = async (event) => {
       fallbackName = conf.name
     }
 
-    const cached = getCached(uniqueId)
-    const info = cached || (await queryByUniqueId(uniqueId))
-    if (!cached) setCached(uniqueId, info)
+    // 巡检调用（无 OPENID）可以要求最新状态；用户调用不允许 fresh，
+    // 否则等于给了一个绕过缓存的开关。
+    const forceFresh = !OPENID && !!(event && event.fresh === true)
+    const loaded = await resultCache.load(uniqueId, () => queryByUniqueId(uniqueId), {
+      fresh: forceFresh
+    })
+    const info = loaded.value
 
     return {
       code: 0,
@@ -348,7 +337,7 @@ exports.main = async (event) => {
         roomCover: info.roomCover,
         roomUrl: info.roomUrl,
         liveStartTime: info.liveStartTime,
-        source: cached ? 'ssr-cache' : 'ssr'
+        source: loaded.hit ? 'ssr-cache' : loaded.coalesced ? 'ssr-coalesced' : 'ssr'
       }
     }
   } catch (err) {
