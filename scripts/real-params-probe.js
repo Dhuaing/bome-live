@@ -35,7 +35,9 @@ async function main() {
     ['带斜杠', { uniqueId: 'foo/bar' }],
     ['中文', { uniqueId: '主播测试' }],
     ['超长 streamerId', { streamerId: 'x'.repeat(300) }],
-    ['空对象', {}]
+    ['空对象', {}],
+    ['合法 uniqueId', { uniqueId: '54681081079' }],
+    ['完整直播间地址', { uniqueId: 'https://live.douyin.com/54681081079?x=1' }]
   ];
   for (const [label, data] of cases) {
     const r = await call('getStreamerStatus', data);
