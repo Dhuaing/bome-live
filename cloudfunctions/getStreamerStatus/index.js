@@ -251,6 +251,8 @@ const { classifyRoomStatus } = require('./_shared/douyin')
 const { createRateLimiter } = require('./_shared/rate-limit')
 // 结果缓存 + 单飞（纯逻辑，见 _shared/result-cache.js）
 const { createResultCache } = require('./_shared/result-cache')
+// 抖音号格式校验（与 toggleFollow 同一套规则）
+const { normalizeUniqueId, isValidUniqueId } = require('./_shared/follow-record')
 
 /**
  * 防刷：单用户 240/min、单实例 600/min。
@@ -307,6 +309,13 @@ exports.main = async (event) => {
       }
       uniqueId = conf.uniqueId
       fallbackName = conf.name
+    }
+
+    // 统一入口格式：允许粘贴完整直播间地址；长度/字符不合法的输入直接拒绝，
+    // 不为它白跑一次真实回源（也避免被用来消耗出口带宽）。
+    uniqueId = normalizeUniqueId(uniqueId)
+    if (!isValidUniqueId(uniqueId)) {
+      return { code: -1, message: '抖音号不合法', data: null }
     }
 
     // 巡检调用（无 OPENID）可以要求最新状态；用户调用不允许 fresh，
