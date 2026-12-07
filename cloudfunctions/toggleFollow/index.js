@@ -73,9 +73,15 @@ async function follow(coll, openid, uniqueId, params) {
     await coll.add({ data: { _id: docId, ...record, _openid: openid } })
   } catch (e) {
     // 并发第二条到达（_id 已存在）→ 覆盖为最新推演值，幂等语义不变
-    const isConflict = /exists|duplicate|(_id|602)/i.test(String(e.errCode || e.errMsg || e.message))
-    if (!isConflict) throw e
-    await coll.doc(docId).update({ data: record })
+    //
+    // 冲突判据不能用 errCode：数据库对重复 _id 返回的是 -502001
+    // （database request fail），它会把 errMsg 里的 E11000 盖掉，导致
+    // 「已存在」被误判成真错误，第二路直接抛给用户。改为行为验证：
+    // 确定性 _id 若已存在，update 必然命中；未命中才说明 add 是真失败。
+    const { id: _id, uniqueId: _uid, createdAt: _createdAt, ...patch } = record
+    const res = await coll.doc(docId).update({ data: patch }).catch(() => null)
+    const updated = res && res.stats && res.stats.updated
+    if (!updated) throw e
   }
   return true
 }
