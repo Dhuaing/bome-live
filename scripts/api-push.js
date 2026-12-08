@@ -1,14 +1,62 @@
 /**
  * GitHub 推送脚本（直连 push 被墙，走 Git Data API 重放提交）
- * 用法：$env:GH_TOKEN = gh auth token; node api-push.js [repoDir]
+ *
+ * 用法：
+ *   $env:GH_TOKEN = gh auth token
+ *   node api-push.js --branch <分支名> [repoDir] [--allow-master] [--force]
+ *
+ * 安全约束（2026-12-08 加固，见 AGENTS.md 坑位 #36）：
+ *   - 必须显式 `--branch`；不再默认推 master
+ *   - 默认拒绝 master（它是默认分支，误推会改写主线），确需推要加 `--allow-master`
+ *   - 默认只做快进（PATCH ref 不带 force），远端头被污染要强推时再加 `--force`
+ *   - 目标分支必须已存在于远端（脚本不做建分支）
+ *
  * 坑 #11：git diff-tree 必须 -z（NUL 分隔不转义非 ASCII 路径），二进制读出再按 UTF-8 解析
  */
 const { execFileSync, spawnSync } = require('child_process');
 
 const REPO = 'Dhuaing/bome-live';
-const repoDir = process.argv[2] || 'D:\\小程序';
+let repoDir = process.cwd();
 const TOKEN = process.env.GH_TOKEN;
-if (!TOKEN) { console.error('缺 GH_TOKEN'); process.exit(1); }
+
+const BRANCH_RE = /^(?!-)[A-Za-z0-9._/-]{1,100}$/;
+
+function parseArgs(argv) {
+  const opts = { repoDir: process.cwd(), branch: '', allowMaster: false, force: false, help: false };
+  for (let i = 0; i < argv.length; i += 1) {
+    const a = String(argv[i]);
+    if (a === '--branch' || a === '-b') {
+      opts.branch = String(argv[i + 1] || '').trim();
+      i += 1;
+    } else if (a.startsWith('--branch=')) {
+      opts.branch = a.slice('--branch='.length).trim();
+    } else if (a === '--allow-master') {
+      opts.allowMaster = true;
+    } else if (a === '--force') {
+      opts.force = true;
+    } else if (a === '--help' || a === '-h') {
+      opts.help = true;
+    } else if (a.startsWith('-')) {
+      throw new Error(`未知参数: ${a}`);
+    } else {
+      opts.repoDir = a;
+    }
+  }
+  return opts;
+}
+
+/** 校验目标分支；缺失/非法/不允许时抛错（fail closed，绝不放行默认值） */
+function validateTarget(opts) {
+  const branch = String((opts && opts.branch) || '').trim();
+  if (!branch) throw new Error('必须显式指定 --branch <分支名>（不再默认推 master）');
+  if (!BRANCH_RE.test(branch) || branch.includes('..') || branch.startsWith('/') || branch.endsWith('/') || branch.endsWith('.lock')) {
+    throw new Error(`非法分支名: ${branch}`);
+  }
+  if (branch === 'master' && !opts.allowMaster) {
+    throw new Error('拒绝推 master：master 是默认分支，误推会改写主线。确需推请加 --allow-master');
+  }
+  return branch;
+}
 
 const api = async (url, opts = {}) => {
   const res = await fetch(`https://api.github.com${url}`, {
@@ -52,9 +100,20 @@ function parseDiffZ(metaAndPaths) {
   return out;
 }
 
-(async () => {
+async function main(argv) {
+  const opts = parseArgs(argv);
+  if (opts.help) {
+    console.log('用法: node api-push.js --branch <分支名> [repoDir] [--allow-master] [--force]');
+    return 0;
+  }
+  if (!TOKEN) throw new Error('缺 GH_TOKEN');
+  const branch = validateTarget(opts);
+  repoDir = opts.repoDir || process.cwd();
+  const refPath = 'heads/' + branch;
+  console.log('目标分支:', branch, '| 仓库目录:', repoDir, '| 强推:', opts.force ? '是' : '否');
+
   // 1. 远端头
-  const remoteHead = await api('/repos/' + REPO + '/git/ref/heads/master');
+  const remoteHead = await api('/repos/' + REPO + '/git/ref/' + refPath);
   const remoteCommitSha = remoteHead.object.sha;
   const remoteCommit = await api('/repos/' + REPO + '/git/commits/' + remoteCommitSha);
   const remoteTree = remoteCommit.tree.sha;
@@ -126,19 +185,30 @@ function parseDiffZ(metaAndPaths) {
     console.log('已重放', c.sha.slice(0, 7), '→', commit.sha.slice(0, 8), 'tree 校验一致', msg.split('\n')[0].slice(0, 40));
   }
 
-  // 3. 更新 ref（远端头可能已被坏重放污染，允许 force 由锚点之前的树保证安全）
+  // 3. 更新 ref。本地重放链的父提交就是远端头，正常是快进；只有显式 --force 才强推。
   if (toPush.length) {
-    await api('/repos/' + REPO + '/git/refs/heads/master', {
+    await api('/repos/' + REPO + '/git/refs/' + refPath, {
       method: 'PATCH',
-      body: JSON.stringify({ sha: prevCommitSha, force: true }),
+      body: JSON.stringify({ sha: prevCommitSha, force: opts.force === true }),
     });
     console.log('ref 已更新到', prevCommitSha.slice(0, 8));
   }
 
   // 4. 坑 #11 终检：远端树不应有带引号/反斜杠的坏路径
-  const head = await api('/repos/' + REPO + '/commits/master');
-  const treeFull = await api('/repos/' + REPO + '/git/trees/' + head.sha + '?recursive=1');
+  const finalRef = await api('/repos/' + REPO + '/git/ref/' + refPath);
+  const treeFull = await api('/repos/' + REPO + '/git/trees/' + finalRef.object.sha + '?recursive=1');
   const bad = treeFull.tree.filter((e) => /["\\]/.test(e.path));
   console.log('终检: 远端条目', treeFull.tree.length, '坏路径', bad.length);
-  process.exit(bad.length ? 1 : 0);
-})().catch((e) => { console.error('推送失败:', e.message); process.exit(1); });
+  return bad.length ? 1 : 0;
+}
+
+if (require.main === module) {
+  main(process.argv.slice(2))
+    .then((code) => process.exit(code || 0))
+    .catch((e) => {
+      console.error('推送失败:', e.message);
+      process.exit(1);
+    });
+}
+
+module.exports = { parseArgs, validateTarget };
