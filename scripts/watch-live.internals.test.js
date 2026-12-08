@@ -9,6 +9,7 @@ const Module = require('module')
 
 const INDEX = path.join(__dirname, '..', 'cloudfunctions', 'watchLive', 'index.js')
 const SRC = fs.readFileSync(INDEX, 'utf8')
+const { NOT_EXIST_CODE } = require('../cloudfunctions/_shared/state-doc')
 
 /** 从源码读顶层常量（字符串/整数字面量），读不到返回 undefined */
 function constOf(name) {
@@ -23,10 +24,13 @@ function constOf(name) {
 
 // ────────────────────────── 假数据库 ──────────────────────────
 
+// 与 _shared/state-doc.js 共用同一个「不存在」错误码，避免假实现和源码漂移。
+// 文案刻意不含 not exists / does not exist：让测试真正走 errCode 分支，
+// 而不是被字符串兜底掩盖。
 function notFoundError(id) {
-  const msg = `document.get:fail document with _id ${id} does not exist`
+  const msg = `document.get:fail document _id ${id} missing`
   const e = new Error(msg)
-  e.errCode = -502004
+  e.errCode = NOT_EXIST_CODE
   e.errMsg = msg
   return e
 }
@@ -226,6 +230,14 @@ test('putStateDoc: add 失败、补 update 0 行、但回读存在 → 视为成
   fake.hooks.update = async () => ({ stats: { updated: 0 } })
   await putStateDoc(ID, { a: 7 })
   assert.deepStrictEqual(fake.peek(SC, ID), { _id: ID, a: 7 })
+})
+
+test('putStateDoc: 读失败（非「不存在」）→ 抛出原错误，不尝试 add', async () => {
+  fake.reset()
+  const readErr = new Error('get network down')
+  fake.hooks.get = async () => { throw readErr }
+  await assert.rejects(putStateDoc(ID, { a: 8 }), (e) => e === readErr)
+  assert.strictEqual(fake.ops('add').length, 0)
 })
 
 // ────────────────────────── mergeIncidents ──────────────────────────
