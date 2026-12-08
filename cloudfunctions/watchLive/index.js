@@ -36,6 +36,11 @@ const STATE_COLLECTION = 'watchState'
 /** 订阅额度账本集合（docId = openid，一人一档） */
 const QUOTA_COLLECTION = 'subsQuota'
 const PAGE_SIZE = 100
+/**
+ * follows 游标分页的页数上限（防游标异常死循环）。
+ * 200 页 = 2 万条，远超单轮 60s 能巡检的量；真到上限会 console.error 告警。
+ */
+const MAX_FOLLOW_PAGES = 200
 // 自监控元数据文档（与用户状态同集合，docId 加 meta 前缀区分）：
 // - PACING：下一轮是否跳过 + 每轮必写（哪怕跳轮），是定时器存活心跳
 // - METRICS：最近一轮巡检的摘要与耗时，运行时调优的观测面
@@ -110,28 +115,33 @@ function loadWatchConfig() {
  * 拉取全部用户的关注记录。
  * 注意：这里刻意【不按 openid 过滤】——巡检服务的就是所有人；
  * 与 getUserFollows/toggleFollow 里「必须带 _openid」的防同户泄漏不冲突。
+ *
+ * 按 _id 游标分页（_id 唯一、不可变；新记录是 openid__uniqueId，老记录是自动 id，都可比较）：
+ * - 旧实现 skip 分页：翻页途中有人增删关注 → 偏移错位，已有记录被静默漏读；
+ * - orderBy('createdAt') 在值重复/缺失时顺序不稳定；
+ * - count() 失败退化成单页 → 第一页之后的关注全部静默丢失。
+ * 游标下，途中新增且 _id 落在游标之前的记录本轮看不到、下一轮补上；
+ * 已存在的记录不会被跳过。读失败直接抛错（外层 error-backoff），不返回半截名单。
  */
 async function listAllFollows() {
   const coll = db.collection(FOLLOW_COLLECTION)
-  let total = 0
-  try {
-    total = (await coll.count()).total || 0
-  } catch (e) {
-    console.warn('[watchLive] count 失败，退化成单页:', e.message)
-  }
-
-  const pages = total > PAGE_SIZE ? Math.ceil(total / PAGE_SIZE) : 1
+  const _ = db.command
   const all = []
-  for (let i = 0; i < pages; i++) {
-    const res = await coll
-      .orderBy('createdAt', 'asc')
-      .skip(i * PAGE_SIZE)
-      .limit(PAGE_SIZE)
-      .get()
-    const batch = res.data || []
+  let lastId = null
+  for (let page = 0; page < MAX_FOLLOW_PAGES; page++) {
+    const query = lastId === null ? coll : coll.where({ _id: _.gt(lastId) })
+    const res = await query.orderBy('_id', 'asc').limit(PAGE_SIZE).get()
+    const batch = (res && res.data) || []
+    if (batch.length === 0) return all
+    const tailId = batch[batch.length - 1]._id
+    if (typeof tailId !== 'string' || (lastId !== null && !(tailId > lastId))) {
+      throw new Error(`follows 游标未前进（lastId=${lastId}, tail=${tailId}），中止分页`)
+    }
     all.push(...batch)
-    if (batch.length < PAGE_SIZE) break
+    if (batch.length < PAGE_SIZE) return all
+    lastId = tailId
   }
+  console.error(`[watchLive] follows 超过 ${MAX_FOLLOW_PAGES} 页（${all.length} 条）上限，本轮只巡检这部分，需扩容/拆轮`)
   return all
 }
 
@@ -144,23 +154,46 @@ async function getStateDoc(docId) {
   return readDocOrNull(db, STATE_COLLECTION, docId)
 }
 
-/** 幂等写一条 watchState 文档 */
+/** update 返回的命中行数（拿不到 stats 时按 0 处理，交给回读确认） */
+function updatedCount(res) {
+  return (res && res.stats && Number(res.stats.updated)) || 0
+}
+
+/**
+ * 幂等写一条 watchState 文档（patch 合并）。
+ *
+ * 云开发 doc().update() 对不存在的文档是「静默成功」的空操作（不报错也不创建），
+ * 所以每次 update 都要看命中行数；命中 0 行时再回读一次区分：
+ *   - 文档在，只是 patch 与现值相同 → 写入目标已达成
+ *   - 文档不在 → 绝不能当成功
+ *
+ * add 失败时不按错误码/文案判断「_id 已存在」（12-02 事故：冲突是通用 -502001，
+ * duplicate 只在 errMsg 里），而是行为验证：改走 update，命中或回读确认文档存在
+ * 才算并发首建竞态；否则抛出 add 的原始错误，交给外层 error-backoff。
+ * 读失败照常抛错（坑 #18），不当成「不存在」。
+ */
 async function putStateDoc(docId, patch) {
   const coll = db.collection(STATE_COLLECTION)
-  // 注意：云开发 doc().update() 对不存在的文档是「静默成功」的空操作（不报错也不创建），
-  // 不能靠「update 失败再 add」兜底新建，必须先读后写。
-  // 读失败不再当「不存在」：否则一次抖动就会走 add → 撞 _id 冲突 → 再 update，
-  // 把一次真实的数据库故障伪装成成功写入。
   const existing = await readDocOrNull(db, STATE_COLLECTION, docId)
   if (existing) {
-    await coll.doc(docId).update({ data: patch })
-    return
+    const res = await coll.doc(docId).update({ data: patch })
+    if (updatedCount(res) > 0) return
+    if (await readDocOrNull(db, STATE_COLLECTION, docId)) return
+    // 读后被并发删除：落到下面重新创建
   }
   try {
     await coll.add({ data: Object.assign({ _id: docId }, patch) })
-  } catch (e) {
-    // 并发首写竞态：可能已被同时创建，改走 update
-    await coll.doc(docId).update({ data: patch })
+  } catch (addErr) {
+    let res
+    try {
+      res = await coll.doc(docId).update({ data: patch })
+    } catch (updateErr) {
+      console.warn('[watchLive] putStateDoc(' + docId + ') add 失败后补 update 也失败:', updateErr.message)
+      throw addErr
+    }
+    if (updatedCount(res) > 0) return
+    if (await readDocOrNull(db, STATE_COLLECTION, docId)) return
+    throw addErr
   }
 }
 
@@ -364,27 +397,54 @@ async function recordQuotaEvent(openid, type) {
 // ────────────────────────── 主流程 ──────────────────────────
 
 /**
- * 写一条主播级查询失败事故（meta__incidents）。
- * 同主播 1 小时内只记一条（isDuplicateIncident），避免持续失败刷满 50 条上限。
- * 写档案失败只告警，不影响巡检主链路。
+ * 构造一条主播级查询失败事故（只构造，不落库）。
+ *
+ * 4 路并发巡检时，各主播以前各自对 meta__incidents 做「读整表 → 插一条 → 写回」，
+ * 同一轮几个主播同时失败就会互相覆盖、丢事故。现在只往本轮 incidentEntries
+ * 里 push，由 finishRound 统一合并、一次写入（与 auditEntries 同一模式）。
  */
-async function recordStreamIncident(uniqueId, failCount, error, at) {
+function buildStreamIncident(uniqueId, failCount, error, at) {
+  return {
+    at,
+    type: `stream-fail:${uniqueId}`,
+    level: 'warn',
+    detail: `${uniqueId} 连续 ${failCount} 轮查询失败：${String(error || '').slice(0, 120)}`,
+    dedupeMs: FAIL_INCIDENT_COOLDOWN_MS
+  }
+}
+
+/**
+ * 把一批事故合并进现有列表（纯函数）。
+ * 按时间从旧到新逐条过 isDuplicateIncident（同时对本批内部去重），
+ * 新的在前，封口 MAX_INCIDENTS；dedupeMs 只是去重策略，不落库。
+ * @returns {{list: object[], added: number}}
+ */
+function mergeIncidents(list, entries) {
+  let merged = Array.isArray(list) ? list.slice() : []
+  let added = 0
+  const sorted = entries.slice().sort((a, b) => (Number(a.at) || 0) - (Number(b.at) || 0))
+  for (const entry of sorted) {
+    if (isDuplicateIncident(merged, entry, entry.at)) continue
+    const { dedupeMs: _dedupeMs, ...stored } = entry
+    merged = [stored, ...merged]
+    added++
+  }
+  return { list: merged.slice(0, MAX_INCIDENTS), added }
+}
+
+/**
+ * 本轮事故一次性落库。全是重复则不写。
+ * 写档案失败只告警，不影响巡检主链路（事故内容已在 console.error 里留痕）。
+ */
+async function flushStreamIncidents(entries) {
+  if (!Array.isArray(entries) || entries.length === 0) return
   try {
     const prev = await getStateDoc(INCIDENTS_DOC)
-    const list = (prev && Array.isArray(prev.list)) ? prev.list : []
-    const entry = {
-      at,
-      type: `stream-fail:${uniqueId}`,
-      level: 'warn',
-      detail: `${uniqueId} 连续 ${failCount} 轮查询失败：${String(error || '').slice(0, 120)}`,
-      dedupeMs: FAIL_INCIDENT_COOLDOWN_MS
-    }
-    if (isDuplicateIncident(list, entry, at)) return
-    const { dedupeMs: _dedupeMs, ...stored } = entry
-    const nextList = [stored, ...list].slice(0, MAX_INCIDENTS)
-    await putStateDoc(INCIDENTS_DOC, { list: nextList, updatedAt: at })
+    const { list, added } = mergeIncidents(prev && prev.list, entries)
+    if (added === 0) return
+    await putStateDoc(INCIDENTS_DOC, { list, updatedAt: Date.now() })
   } catch (e) {
-    console.warn('[watchLive] 写事故档案失败:', e.message)
+    console.warn('[watchLive] 写事故档案失败（本轮 ' + entries.length + ' 条未落库，内容见上方 console.error）:', e.message)
   }
 }
 
@@ -398,29 +458,29 @@ async function recordStreamIncident(uniqueId, failCount, error, at) {
  *   而不是拿用户的通知通道试错。
  * 失败计数照常落库；主播恢复后由 handleStreamSuccess 清除。
  */
-async function handleStreamFailure(uniqueId, error) {
+async function handleStreamFailure(uniqueId, error, incidentEntries = []) {
   const docId = `fail__${uniqueId}`
   const prev = (await getStateDoc(docId)) || {}
   const failCount = (prev.failCount || 0) + 1
   const failedAt = Date.now()
   const lastAlertAt = prev.lastAlertAt || 0
+  const shouldRecord =
+    failCount === FAIL_INCIDENT_THRESHOLD ||
+    (failCount > FAIL_INCIDENT_THRESHOLD && failedAt - lastAlertAt > FAIL_INCIDENT_COOLDOWN_MS)
 
-  await putStateDoc(docId, {
+  const patch = {
     uniqueId,
     failCount,
     lastError: String(error || '').slice(0, 200),
     failedAt
-  })
-
-  const shouldRecord =
-    failCount === FAIL_INCIDENT_THRESHOLD ||
-    (failCount > FAIL_INCIDENT_THRESHOLD && failedAt - lastAlertAt > FAIL_INCIDENT_COOLDOWN_MS)
+  }
+  // 冷却时刻与计数一次写入（与事故去重双保险，防同一主播每小时重复记事故）
+  if (shouldRecord) patch.lastAlertAt = failedAt
+  await putStateDoc(docId, patch)
   if (!shouldRecord) return
 
   console.error(`[watchLive] ${uniqueId} 连续失败 ${failCount} 轮: ${error}`)
-  await recordStreamIncident(uniqueId, failCount, error, failedAt)
-  // 记冷却时刻：与事故去重双保险，防同一主播每小时重复写档案
-  await putStateDoc(docId, { lastAlertAt: failedAt })
+  incidentEntries.push(buildStreamIncident(uniqueId, failCount, error, failedAt))
 }
 
 /** 一个主播的查询成功处理：清失败计数，逐用户判定 + 推送 */
@@ -618,10 +678,10 @@ async function recordOrphans(orphans) {
  * 记一次主播级失败（含事故档案）。自身不抛错——单主播的落库异常不能
  * 拖垮整轮并发任务，也不能让失败计数双写。
  */
-async function recordStreamFailure(uniqueId, error, stats) {
+async function recordStreamFailure(uniqueId, error, stats, incidentEntries) {
   stats.failedStreams += 1
   try {
-    await handleStreamFailure(uniqueId, error)
+    await handleStreamFailure(uniqueId, error, incidentEntries)
   } catch (e) {
     console.error(`[watchLive] 失败计数落库异常 ${uniqueId}:`, e.message)
   }
@@ -632,7 +692,7 @@ async function recordStreamFailure(uniqueId, error, stats) {
  * deadline 到点后剩余主播只计入 skippedStreamers，不查询、不写状态，
  * 下一轮按旧 prev 重判即可（不会漏推送，只是晚一轮）。
  */
-async function inspectStreamers(byStreamer, config, roundStartedAt, deadline, auditEntries) {
+async function inspectStreamers(byStreamer, config, roundStartedAt, deadline, auditEntries, incidentEntries) {
   const stats = { pushed: 0, failedStreams: 0, livingStreams: 0, skippedStreamers: 0 }
   await mapLimit(Array.from(byStreamer.entries()), STREAMER_CONCURRENCY, async ([uniqueId, openidSet]) => {
     if (Date.now() >= deadline) {
@@ -643,7 +703,7 @@ async function inspectStreamers(byStreamer, config, roundStartedAt, deadline, au
     try {
       const q = await queryStatus(uniqueId)
       if (!q.ok) {
-        await recordStreamFailure(uniqueId, q.error, stats)
+        await recordStreamFailure(uniqueId, q.error, stats, incidentEntries)
         return
       }
       if (q.info && q.info.status === 'living') stats.livingStreams += 1
@@ -659,14 +719,14 @@ async function inspectStreamers(byStreamer, config, roundStartedAt, deadline, au
     } catch (e) {
       // 查询/判定/推送的意外异常：收敛到本主播，不让整轮 reject
       console.error(`[watchLive] 主播 ${uniqueId} 处理异常:`, e && e.message)
-      await recordStreamFailure(uniqueId, (e && e.message) || String(e), stats)
+      await recordStreamFailure(uniqueId, (e && e.message) || String(e), stats, incidentEntries)
     }
   })
   return stats
 }
 
 /** 落本轮结果：日志 + 下一轮冷却 + 运行指标 */
-async function finishRound({ config, roundStartedAt, followsCount, byStreamer, orphans, pacing, stats, auditEntries }) {
+async function finishRound({ config, roundStartedAt, followsCount, byStreamer, orphans, pacing, stats, auditEntries, incidentEntries }) {
   console.log(
     `[watchLive] 本轮完成：主播 ${byStreamer.size} 个 / 用户记录 ${followsCount} 条，推送 ${stats.pushed} 条（roundAt=${roundStartedAt}）`
   )
@@ -709,6 +769,9 @@ async function finishRound({ config, roundStartedAt, followsCount, byStreamer, o
     mode,
     nextCooldownMinutes: cooldownMinutes
   })
+
+  // 事故档案落库：本轮所有主播的事故合并后一次写入（并发安全，见 buildStreamIncident）
+  await flushStreamIncidents(incidentEntries)
 
   // 判定审计落库：只写「值得复盘」的条目，一轮最多写一次。
   // 独立于 CLS 日志保留期；失败不影响本轮结果。
@@ -780,7 +843,8 @@ async function runRound(config, roundStartedAt) {
 
   // ── 4) 查询 + 判定（有限并发 + 轮级 deadline） ──
   const auditEntries = []
-  const stats = await inspectStreamers(byStreamer, config, roundStartedAt, deadline, auditEntries)
+  const incidentEntries = []
+  const stats = await inspectStreamers(byStreamer, config, roundStartedAt, deadline, auditEntries, incidentEntries)
 
   // ── 5) 落结果并自我调优 ──
   return finishRound({
@@ -791,6 +855,10 @@ async function runRound(config, roundStartedAt) {
     orphans,
     pacing,
     stats,
-    auditEntries
+    auditEntries,
+    incidentEntries
   })
 }
+
+// test-only: exposed for scripts/watch-live.internals.test.js, not part of the runtime API
+exports._internals = { putStateDoc, mergeIncidents, listAllFollows }
