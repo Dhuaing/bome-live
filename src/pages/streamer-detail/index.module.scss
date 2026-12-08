@@ -59,7 +59,7 @@
   @include button-reset;
   height: $button-height-md;
   padding: 0 $spacing-xl;
-  background: linear-gradient(135deg, $color-primary 0%, $color-primary-light 100%);
+  background: $gradient-primary;
   color: $color-text-white;
   font-size: $font-size-md;
   font-weight: $font-weight-semibold;
@@ -76,15 +76,31 @@
   margin: $spacing-lg;
   border-radius: $radius-xl;
   overflow: hidden;
-  background: $color-bg-dark;
-  color: $color-text-white;
+  position: relative;
+  background: $hero-card-bg;
+  border: 1rpx solid $hero-card-border;
+  color: $color-text-primary;
+  box-shadow: 0 2rpx 8rpx rgba(30, 30, 40, 0.04), 0 12rpx 32rpx rgba(30, 30, 40, 0.06);
 }
 
 .liveCardLiving {
-  background: linear-gradient(135deg, #2d0a12 0%, #1a1a1a 100%);
+  // 在播：白卡 + 右上角珊瑚柔光（与首页轮播卡同款）
+  &::before {
+    content: '';
+    position: absolute;
+    top: -120rpx;
+    right: -120rpx;
+    width: 420rpx;
+    height: 420rpx;
+    border-radius: 50%;
+    background: radial-gradient(circle, $hero-card-glow 0%, transparent 70%);
+    pointer-events: none;
+  }
 }
 
 .liveCardContent {
+  position: relative;
+  z-index: 1;
   padding: $spacing-xl;
 }
 
@@ -120,13 +136,13 @@
 
 .offlineStatus {
   font-size: $font-size-lg;
-  color: rgba(255, 255, 255, 0.6);
+  color: $color-text-secondary;
 }
 
 .roomTitle {
   display: block; // Text 默认 inline，margin-bottom 需要 block 才生效
   font-size: $font-size-md;
-  color: rgba(255, 255, 255, 0.9);
+  color: $color-text-primary;
   margin-bottom: $spacing-md;
   line-height: 1.5;
 }
@@ -138,7 +154,7 @@
 
 .metaItem {
   font-size: $font-size-sm;
-  color: rgba(255, 255, 255, 0.6);
+  color: $color-text-secondary;
   margin-right: $spacing-lg;
 }
 
@@ -146,7 +162,7 @@
   @include button-reset;
   width: 100%;
   height: $button-height-md;
-  background: linear-gradient(135deg, $color-primary 0%, $color-primary-light 100%);
+  background: $gradient-primary;
   color: $color-text-white;
   font-size: $font-size-md;
   font-weight: $font-weight-semibold;
@@ -158,8 +174,8 @@
   @include button-reset;
   width: 100%;
   height: $button-height-md;
-  background: rgba(255, 255, 255, 0.15);
-  color: $color-text-white;
+  background: $color-bg-hover;
+  color: $color-text-primary;
   font-size: $font-size-md;
   border-radius: $radius-button;
   transition: opacity $transition-fast;
@@ -199,10 +215,76 @@
   margin-bottom: $spacing-sm;
 }
 
-.descContent {
-  display: block;
+// 刷新指示点：固定占位，loading 时才闪烁，状态文字不再因「(刷新中...)」来回跳
+.syncDot {
+  flex-shrink: 0;
+  width: 10rpx;
+  height: 10rpx;
+  margin-left: $spacing-sm;
+  border-radius: 50%;
+  background: currentColor;
+  opacity: 0;
+}
+
+.syncing {
+  animation: syncPulse 0.9s ease-in-out infinite;
+}
+
+@keyframes syncPulse {
+  0%,
+  100% {
+    opacity: 0.2;
+  }
+  50% {
+    opacity: 0.7;
+  }
+}
+
+// 主播信息：标签 + 值一行一项，长值省略
+.infoRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: $spacing-sm 0;
+  border-bottom: 1rpx solid $color-divider;
+
+  &:last-child {
+    border-bottom: none;
+  }
+}
+
+.infoRow.pressed {
+  opacity: 0.6;
+}
+
+.infoLabel {
+  flex-shrink: 0;
   font-size: $font-size-sm;
   color: $color-text-secondary;
-  line-height: 1.6;
-  white-space: pre-line; // 内容里用 \n 换行
+}
+
+.infoValue {
+  min-width: 0;
+  max-width: 70%;
+  margin-left: $spacing-md;
+  font-size: $font-size-sm;
+  color: $color-text-primary;
+  text-align: right;
+  @include text-ellipsis;
+}
+
+.infoAction {
+  font-size: $font-size-sm;
+  font-weight: $font-weight-medium;
+  color: $color-primary;
+}
+
+// 图标 + 文字同行：Text 里不能嵌 Image，外层改 View 后需要 flex 对齐
+.metaItem {
+  display: inline-flex;
+  align-items: center;
+}
+
+.metaIcon {
+  margin-right: 6rpx;
 }

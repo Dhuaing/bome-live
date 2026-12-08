@@ -1,0 +1,217 @@
+<!doctype html>
+<html lang='zh-CN'>
+<head>
+<meta charset='utf-8'>
+<title>开播喊我 · 前端改版效果图</title>
+<style>
+:root{--p:#FE2C55;--pl:#FF5C7C;--bg:#F6F6F8;--tint:#FBEFF2;--t1:#1C1C1E;--t2:#8E8E93;--t3:#AEAEB2;--hover:#F2F3F5;--div:#F2F3F5}
+*{box-sizing:border-box;margin:0;padding:0}
+body{font-family:-apple-system,'PingFang SC','Microsoft YaHei',sans-serif;background:#e6e6eb;color:var(--t1);padding:32px}
+h1{font-size:22px;margin-bottom:6px}
+.sub{color:var(--t2);font-size:13px;margin-bottom:24px}
+.row{display:flex;gap:28px;flex-wrap:wrap;align-items:flex-start}
+.col{display:flex;flex-direction:column;gap:10px}
+.cap{font-size:13px;font-weight:600}.cap span{color:var(--t2);font-weight:400;margin-left:6px}
+.ic{width:14px;height:14px;stroke:currentColor;fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;vertical-align:-2px}
+/* 对比条 */
+.cmp{display:flex;gap:16px;margin-bottom:28px;flex-wrap:wrap}
+.cmpbox{background:#fff;border-radius:12px;padding:14px 16px;font-size:12px;color:var(--t2)}
+.cmpbox .dk{margin-top:8px;padding:14px;border-radius:10px;background:linear-gradient(135deg,#43101d,#17171a);display:flex;gap:10px;align-items:center;color:#fff;font-weight:700}
+.bad{background:#00000030;color:#000;font-size:11px;padding:1px 8px;border-radius:99px;font-weight:400}
+/* 手机框 */
+.phone{width:375px;height:780px;border-radius:36px;background:#111;padding:10px;box-shadow:0 20px 50px rgba(0,0,0,.18)}
+.screen{width:100%;height:100%;border-radius:28px;overflow:hidden;background:var(--bg);display:flex;flex-direction:column}
+.nav{height:64px;padding-top:26px;background:#fff;text-align:center;font-size:15px;font-weight:600;flex-shrink:0}
+.body{flex:1;overflow-y:auto;background:linear-gradient(180deg,var(--tint) 0,var(--bg) 260px) no-repeat;padding-bottom:16px}
+.tab{height:56px;background:#fff;display:flex;border-top:1px solid #eee;flex-shrink:0}
+.tab div{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;font-size:10px;color:var(--t2);gap:3px}
+.tab .ic{width:20px;height:20px}.tab .on{color:var(--p)}
+/* 轮播大卡 */
+.hero{margin:16px;height:262px;border-radius:12px;padding:22px;color:#fff;position:relative;overflow:hidden;display:flex;flex-direction:column;background:linear-gradient(135deg,#43101d,#2b0a15 45%,#17171a)}
+.hero::before{content:'';position:absolute;inset:0;background:linear-gradient(135deg,rgba(254,44,85,.3),transparent 55%)}
+.hero>*{position:relative}
+.hh{display:flex;align-items:center;gap:12px;margin-bottom:14px}
+.av{border-radius:50%;display:flex;align-items:center;justify-content:center;color:#fff;font-weight:600;flex-shrink:0;position:relative}
+.hero .av{width:60px;height:60px;font-size:22px;border:2px solid rgba(255,255,255,.3)}
+.hn{font-size:20px;font-weight:700;margin-bottom:4px}
+.ptag{display:inline-block;font-size:11px;padding:1px 8px;border-radius:99px}
+.ptag.dark{background:rgba(255,255,255,.16);color:rgba(255,255,255,.92)}
+.ptag.light{background:rgba(0,0,0,.06);color:var(--t1)}
+.st{display:flex;align-items:center;gap:8px;font-size:16px;font-weight:600;margin-bottom:10px}
+.dot{width:9px;height:9px;border-radius:50%;background:var(--p);animation:blink 1.2s infinite}
+@keyframes blink{0%,100%{box-shadow:0 0 0 0 rgba(254,44,85,.6)}50%{opacity:.7;box-shadow:0 0 0 6px rgba(254,44,85,0)}}
+.rt{font-size:14px;opacity:.9;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-bottom:8px}
+.rm{display:flex;gap:16px;font-size:12px;opacity:.65}
+.acts{margin-top:auto;display:flex;gap:12px;padding-bottom:6px}
+.btn{height:40px;border-radius:24px;display:flex;align-items:center;justify-content:center;font-size:14px;font-weight:600}
+.btn.pri{flex:1;background:linear-gradient(135deg,var(--p),var(--pl));color:#fff}
+.btn.sec{padding:0 18px;background:rgba(255,255,255,.15);color:#fff;font-weight:400}
+.dots{position:absolute;bottom:9px;left:0;right:0;display:flex;justify-content:center;gap:5px}
+.dots i{width:5px;height:5px;border-radius:3px;background:rgba(255,255,255,.3)}.dots i.on{width:14px;background:#fff}
+/* 分组列表 */
+.sec{padding:0 16px;margin-top:18px}
+.sh{display:flex;align-items:baseline;justify-content:space-between;margin-bottom:10px}
+.stt{font-size:16px;font-weight:600}.stt em{font-style:normal;font-size:12px;color:var(--p);margin-left:6px;font-weight:500}.stt em.g{color:var(--t3)}
+.more{font-size:12px;color:var(--t3)}
+.card{background:#fff;border-radius:10px;padding:14px;display:flex;gap:12px;margin-bottom:10px;align-items:center;box-shadow:0 1px 5px rgba(30,10,15,.05),0 4px 12px rgba(254,44,85,.05)}
+.card .av{width:48px;height:48px;font-size:18px}
+.av.live::after{content:'';position:absolute;inset:-4px;border-radius:50%;border:2px solid var(--p);animation:ring 1.6s infinite}
+@keyframes ring{0%{transform:scale(1);opacity:1}100%{transform:scale(1.2);opacity:0}}
+.lv{position:absolute;bottom:-6px;left:50%;transform:translateX(-50%);background:var(--p);color:#fff;font-size:9px;padding:0 5px;border-radius:6px;border:1.5px solid #fff;line-height:13px;white-space:nowrap}
+.ci{flex:1;min-width:0}
+.cn{font-size:15px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.cd{font-size:12px;color:var(--t2);margin-top:3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.cm{font-size:11px;color:var(--t3);margin-top:5px;display:flex;gap:10px;align-items:center}
+.arrow{color:var(--t3)}
+.fbtn{font-size:12px;padding:5px 12px;border-radius:99px;background:var(--hover);color:var(--t2);flex-shrink:0}
+/* 骨架屏 */
+.sk{background:linear-gradient(90deg,#ececf0 25%,#f7f7f9 37%,#ececf0 63%);background-size:400% 100%;animation:sk 1.4s infinite;border-radius:6px}
+@keyframes sk{0%{background-position:100% 50%}100%{background-position:0 50%}}
+.skhero{margin:16px;height:262px;border-radius:12px}
+/* 我的 */
+.prof{margin:16px;border-radius:12px;padding:20px;color:#fff;background:linear-gradient(135deg,var(--p),var(--pl));box-shadow:0 8px 20px rgba(254,44,85,.25)}
+.pt{font-size:18px;font-weight:700}.pg{font-size:12px;opacity:.85;margin:4px 0 16px}
+.stats{display:flex;background:rgba(255,255,255,.16);border-radius:8px;padding:12px 0}
+.stats div{flex:1;text-align:center}.stats div+div{border-left:1px solid rgba(255,255,255,.2)}
+.stats b{display:block;font-size:20px}.stats span{font-size:11px;opacity:.85}
+.health{margin:0 16px;background:#fff;border-radius:10px;padding:12px 16px;display:flex;align-items:center;gap:12px;box-shadow:0 1px 5px rgba(30,10,15,.05)}
+.hd{width:10px;height:10px;border-radius:50%;flex-shrink:0}
+.hd.ok{background:#00C853;box-shadow:0 0 0 4px rgba(0,200,83,.15)}
+.hd.warn{background:#FF9500;animation:breath 1.6s infinite}
+@keyframes breath{0%,100%{box-shadow:0 0 0 0 rgba(255,149,0,.5)}50%{box-shadow:0 0 0 6px rgba(255,149,0,0)}}
+.ht{font-size:13px}.hs{font-size:11px;color:var(--t3);margin-top:2px}
+.menu{margin:16px;background:#fff;border-radius:10px;overflow:hidden}
+.mi{display:flex;align-items:center;gap:12px;padding:14px 16px;border-bottom:1px solid var(--div);font-size:14px}
+.mi:last-child{border-bottom:none}
+.mic{width:30px;height:30px;border-radius:8px;display:flex;align-items:center;justify-content:center}
+.mic .ic{width:16px;height:16px}
+.mi .t{flex:1}
+.ver{text-align:center;font-size:11px;color:var(--t3);padding:12px}
+/* 订阅 */
+.nb{margin:16px 16px 10px;background:#fff;border-radius:10px;padding:14px;display:flex;align-items:center;gap:12px}
+.nbi{width:36px;height:36px;border-radius:10px;background:var(--tint);color:var(--p);display:flex;align-items:center;justify-content:center}
+.nbi .ic{width:18px;height:18px}
+.pill{background:linear-gradient(135deg,var(--p),var(--pl));color:#fff;font-size:12px;padding:6px 16px;border-radius:99px}
+.quota{margin:0 16px 12px;background:#fff;border-radius:10px;padding:12px 14px}
+.qh{display:flex;justify-content:space-between;font-size:12px;color:var(--t2);margin-bottom:8px}.qh b{color:var(--p)}
+.bar{height:6px;border-radius:3px;background:var(--hover);overflow:hidden}.bar i{display:block;height:100%;width:30%;border-radius:3px;background:linear-gradient(90deg,var(--p),var(--pl))}
+.qt{font-size:11px;color:var(--t3);margin-top:6px}
+.add{margin:0 16px;display:flex;gap:10px}
+.inp{flex:1;height:42px;border-radius:21px;background:#fff;border:1.5px solid var(--p);box-shadow:0 0 0 3px rgba(254,44,85,.12);display:flex;align-items:center;padding:0 12px 0 16px;font-size:14px}
+.inp span{flex:1}.inp .x{width:18px;height:18px;border-radius:50%;background:#C9CDD4;color:#fff;display:flex;align-items:center;justify-content:center}
+.inp .x .ic{width:11px;height:11px;stroke-width:3}
+.addb{height:42px;padding:0 20px;border-radius:21px;background:linear-gradient(135deg,var(--p),var(--pl));color:#fff;display:flex;align-items:center;font-size:14px;font-weight:600}
+.cnt{margin:16px 16px 10px;font-size:13px;color:var(--t2)}.cnt b{color:var(--p);font-weight:500}
+.mask{position:absolute;inset:0;background:rgba(0,0,0,.4);display:flex;align-items:flex-end}
+.sheet{width:100%;background:#fff;border-radius:16px 16px 0 0;padding:20px 16px 16px;text-align:center}
+.sheet .q{font-size:14px;margin-bottom:4px}.sheet .d{font-size:12px;color:var(--t2);margin-bottom:14px}
+.sheet .o{padding:12px;font-size:15px;border-top:1px solid var(--div)}.sheet .red{color:var(--p);font-weight:600}
+.rel{position:relative}
+</style>
+</head>
+<body>
+<svg width='0' height='0' style='position:absolute'>
+<symbol id='eye' viewBox='0 0 24 24'><path d='M1 12s4-7 11-7 11 7 11 7-4 7-11 7S1 12 1 12z'/><circle cx='12' cy='12' r='3'/></symbol>
+<symbol id='clock' viewBox='0 0 24 24'><circle cx='12' cy='12' r='9'/><path d='M12 7v5l3 2'/></symbol>
+<symbol id='bell' viewBox='0 0 24 24'><path d='M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9'/><path d='M13.7 21a2 2 0 0 1-3.4 0'/></symbol>
+<symbol id='info' viewBox='0 0 24 24'><circle cx='12' cy='12' r='9'/><path d='M12 16v-4M12 8h.01'/></symbol>
+<symbol id='home' viewBox='0 0 24 24'><path d='M3 10l9-7 9 7v10a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z'/></symbol>
+<symbol id='star' viewBox='0 0 24 24'><path d='M12 3l2.8 5.7 6.2.9-4.5 4.4 1 6.2L12 17.3 6.5 20.2l1-6.2L3 9.6l6.2-.9z'/></symbol>
+<symbol id='user' viewBox='0 0 24 24'><circle cx='12' cy='8' r='4'/><path d='M4 21c0-4 4-6 8-6s8 2 8 6'/></symbol>
+<symbol id='x' viewBox='0 0 24 24'><path d='M16 8l-8 8M8 8l8 8'/></symbol>
+<symbol id='shield' viewBox='0 0 24 24'><path d='M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z'/><path d='M9 12l2 2 4-4'/></symbol>
+<symbol id='chev' viewBox='0 0 24 24'><path d='M9 6l6 6-6 6'/></symbol>
+</svg>
+
+<h1>开播喊我 · 前端改版效果图</h1>
+<p class='sub'>静态示意，数据为虚构。动效（直播红点、头像脉冲、骨架屏流光、巡检呼吸灯）在浏览器里能直接看到。</p>
+
+<div class='cmp'>
+  <div class='cmpbox'>问题 1 · 改前：抖音平台色 #000 压在深色卡上<div class='dk'>阿杰游戏 <span class='bad'>抖音 · 游戏</span></div></div>
+  <div class='cmpbox'>问题 1 · 改后：深色底用 onDark 色<div class='dk'>阿杰游戏 <span class='ptag dark'>抖音 · 游戏</span></div></div>
+</div>
+
+<div class='row'>
+
+<!-- ① 首页 -->
+<div class='col'><div class='cap'>① 首页<span>轮播只放在播主播 · 列表按状态分组 · 去掉「已关注」按钮</span></div>
+<div class='phone'><div class='screen'>
+  <div class='nav'>开播喊我</div>
+  <div class='body'>
+    <div class='hero'>
+      <div class='hh'><div class='av' style='background:#7b5cff'>杰</div><div><div class='hn'>阿杰游戏</div><span class='ptag dark'>抖音 · 游戏</span></div></div>
+      <div class='st'><div class='dot'></div>正在直播</div>
+      <div class='rt'>今晚冲王者！老粉进来唠嗑，抽三个皮肤</div>
+      <div class='rm'><span><svg class='ic'><use href='#eye'/></svg> 1.2万 在线</span><span><svg class='ic'><use href='#clock'/></svg> 已播 1小时23分</span></div>
+      <div class='acts'><div class='btn pri'>进入直播间</div><div class='btn sec'>详情</div></div>
+      <div class='dots'><i class='on'></i><i></i></div>
+    </div>
+    <div class='sec'>
+      <div class='sh'><div class='stt'>直播中<em>2 位</em></div><div class='more'>管理订阅 ›</div></div>
+      <div class='card'><div class='av live' style='background:#7b5cff'>杰<span class='lv'>LIVE</span></div><div class='ci'><div class='cn'>阿杰游戏</div><div class='cd'>今晚冲王者！老粉进来唠嗑，抽三个皮肤</div><div class='cm'><span><svg class='ic'><use href='#eye'/></svg> 1.2万</span><span><svg class='ic'><use href='#clock'/></svg> 1:23</span></div></div><svg class='ic arrow'><use href='#chev'/></svg></div>
+      <div class='card'><div class='av live' style='background:#ff8a3d'>鹿<span class='lv'>LIVE</span></div><div class='ci'><div class='cn'>小鹿唱歌</div><div class='cd'>深夜点歌台 · 你点我唱</div><div class='cm'><span><svg class='ic'><use href='#eye'/></svg> 3,481</span><span><svg class='ic'><use href='#clock'/></svg> 0:12</span></div></div><svg class='ic arrow'><use href='#chev'/></svg></div>
+    </div>
+    <div class='sec'>
+      <div class='sh'><div class='stt'>未开播<em class='g'>3 位</em></div></div>
+      <div class='card'><div class='av' style='background:#2bb3a3'>王</div><div class='ci'><div class='cn'>老王户外</div><div class='cm'><span><svg class='ic'><use href='#clock'/></svg> 上次开播 3 小时前</span></div></div><svg class='ic arrow'><use href='#chev'/></svg></div>
+      <div class='card'><div class='av' style='background:#e5568f'>糖</div><div class='ci'><div class='cn'>糖糖的日常</div><div class='cm'><span><svg class='ic'><use href='#clock'/></svg> 上次开播 昨天 21:30</span></div></div><svg class='ic arrow'><use href='#chev'/></svg></div>
+    </div>
+  </div>
+  <div class='tab'><div class='on'><svg class='ic'><use href='#home'/></svg>首页</div><div><svg class='ic'><use href='#star'/></svg>订阅</div><div><svg class='ic'><use href='#user'/></svg>我的</div></div>
+</div></div></div>
+
+<!-- ② 首页加载态 -->
+<div class='col'><div class='cap'>② 首页 · 加载中<span>骨架屏代替「加载中…」，数据出来时页面不跳</span></div>
+<div class='phone'><div class='screen'>
+  <div class='nav'>开播喊我</div>
+  <div class='body'>
+    <div class='sk skhero'></div>
+    <div class='sec'><div class='sk' style='width:90px;height:18px;margin-bottom:12px'></div>
+      <div class='card'><div class='sk' style='width:48px;height:48px;border-radius:50%'></div><div class='ci'><div class='sk' style='width:45%;height:14px'></div><div class='sk' style='width:80%;height:11px;margin-top:8px'></div><div class='sk' style='width:35%;height:10px;margin-top:8px'></div></div></div>
+      <div class='card'><div class='sk' style='width:48px;height:48px;border-radius:50%'></div><div class='ci'><div class='sk' style='width:55%;height:14px'></div><div class='sk' style='width:70%;height:11px;margin-top:8px'></div><div class='sk' style='width:30%;height:10px;margin-top:8px'></div></div></div>
+      <div class='card'><div class='sk' style='width:48px;height:48px;border-radius:50%'></div><div class='ci'><div class='sk' style='width:40%;height:14px'></div><div class='sk' style='width:60%;height:11px;margin-top:8px'></div></div></div>
+    </div>
+  </div>
+  <div class='tab'><div class='on'><svg class='ic'><use href='#home'/></svg>首页</div><div><svg class='ic'><use href='#star'/></svg>订阅</div><div><svg class='ic'><use href='#user'/></svg>我的</div></div>
+</div></div></div>
+
+<!-- ③ 我的 -->
+<div class='col'><div class='cap'>③ 我的<span>标题 + 三项统计 · CSS 状态灯 · SVG 菜单图标</span></div>
+<div class='phone'><div class='screen'>
+  <div class='nav'>我的</div>
+  <div class='body'>
+    <div class='prof'><div class='pt'>开播喊我</div><div class='pg'>晚上好，2 位主播正在直播</div>
+      <div class='stats'><div><b>5</b><span>订阅主播</span></div><div><b>2</b><span>直播中</span></div><div><b>3</b><span>剩余提醒</span></div></div></div>
+    <div class='health'><div class='hd ok'></div><div style='flex:1'><div class='ht'>云端巡检正常</div><div class='hs'>守护者正常，最近一轮 1 分钟前</div></div><svg class='ic arrow'><use href='#chev'/></svg></div>
+    <div class='health' style='margin-top:10px'><div class='hd warn'></div><div style='flex:1'><div class='ht'>巡检有异常 <span style='color:var(--t3);font-size:11px'>（异常态示意）</span></div><div class='hs'>连续失败 3 轮</div></div><svg class='ic arrow'><use href='#chev'/></svg></div>
+    <div class='menu'>
+      <div class='mi'><div class='mic' style='background:var(--tint);color:var(--p)'><svg class='ic'><use href='#bell'/></svg></div><span class='t'>开播提醒设置</span><svg class='ic arrow'><use href='#chev'/></svg></div>
+      <div class='mi'><div class='mic' style='background:#E8F5EE;color:#00A846'><svg class='ic'><use href='#shield'/></svg></div><span class='t'>巡检状态详情</span><svg class='ic arrow'><use href='#chev'/></svg></div>
+      <div class='mi'><div class='mic' style='background:#EAF2FF;color:#007AFF'><svg class='ic'><use href='#info'/></svg></div><span class='t'>关于我们</span><svg class='ic arrow'><use href='#chev'/></svg></div>
+    </div>
+    <div class='ver'>开播喊我 v1.0.5 · 版本号取自 package.json</div>
+  </div>
+  <div class='tab'><div><svg class='ic'><use href='#home'/></svg>首页</div><div><svg class='ic'><use href='#star'/></svg>订阅</div><div class='on'><svg class='ic'><use href='#user'/></svg>我的</div></div>
+</div></div></div>
+
+<!-- ④ 订阅 -->
+<div class='col'><div class='cap'>④ 订阅<span>输入框聚焦 + 清除 · 额度进度条 · 取消关注二次确认</span></div>
+<div class='phone'><div class='screen rel'>
+  <div class='nav'>订阅</div>
+  <div class='body'>
+    <div class='nb'><div class='nbi'><svg class='ic'><use href='#bell'/></svg></div><div style='flex:1'><div style='font-size:14px;font-weight:600'>开播提醒</div><div style='font-size:11px;color:var(--t2);margin-top:2px'>云端每分钟巡检，开播推送微信</div></div><div class='pill'>开启</div></div>
+    <div class='quota'><div class='qh'><span>剩余提醒次数</span><b>3 次</b></div><div class='bar'><i></i></div><div class='qt'>每点一次「允许」多攒 1 次，开播时消耗</div></div>
+    <div class='add'><div class='inp'><span>54681081079</span><div class='x'><svg class='ic'><use href='#x'/></svg></div></div><div class='addb'>添加</div></div>
+    <div class='cnt'>共 5 位订阅 <b>· 2 位直播中</b></div>
+    <div style='padding:0 16px'>
+      <div class='card'><div class='av live' style='background:#7b5cff'>杰<span class='lv'>LIVE</span></div><div class='ci'><div class='cn'>阿杰游戏</div><div class='cm'><span class='ptag light'>抖音</span><span>游戏</span></div></div><div class='fbtn'>已关注</div></div>
+      <div class='card'><div class='av' style='background:#2bb3a3'>王</div><div class='ci'><div class='cn'>老王户外</div><div class='cm'><span class='ptag light'>抖音</span><span>户外</span></div></div><div class='fbtn'>已关注</div></div>
+    </div>
+  </div>
+  <div class='tab'><div><svg class='ic'><use href='#home'/></svg>首页</div><div class='on'><svg class='ic'><use href='#star'/></svg>订阅</div><div><svg class='ic'><use href='#user'/></svg>我的</div></div>
+  <div class='mask'><div class='sheet'><div class='q'>取消关注「老王户外」？</div><div class='d'>取消后将不再收到 TA 的开播提醒</div><div class='o red'>取消关注</div><div class='o'>再想想</div></div></div>
+</div></div></div>
+
+</div>
+</body>
+</html>

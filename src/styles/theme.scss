@@ -1,35 +1,61 @@
 // ============================================
-// 主题配色变量（直播状态查询小程序）
+// 主题配色变量（开播喊我）—— 方案③「极简白 · 珊瑚」
 // ============================================
+// 设计原则：白与浅灰打底，品牌色只点在「需要被注意」的地方
+// （主按钮、LIVE 标、直播红点、选中态），其余一律中性色。
+// 变量名与旧版保持一致，引用方无需改动；新增变量见文件末尾。
 
-// 品牌主题色：直播红
-$color-primary: #FE2C55;
-$color-primary-light: #FF5C7C;
-$color-primary-dark: #E02247;
+// 品牌主题色：珊瑚红
+$color-primary: #FF6B6B;
+$color-primary-light: #FF8E7A;
+$color-primary-dark: #E85555;
 
-// 功能色
-$color-success: #00C853;
-$color-warning: #FF9500;
-$color-error: #FF3B30;
-$color-info: #007AFF;
+// 辅助色：浅珊瑚（渐变尾色、弱强调）
+$color-accent: #FF9A85;
+
+// 功能色（降饱和，与珊瑚协调）
+$color-success: #34C38F;
+$color-warning: #F5A623;
+$color-error: #F04848;
+$color-info: #3D8BFD;
 
 // 背景色
-$color-bg-page: #F6F6F8;
+$color-bg-page: #FAFAFA;
 $color-bg-card: #FFFFFF;
-$color-bg-hover: #F2F3F5;
-$color-bg-dark: #1A1A1A;
+$color-bg-hover: #F3F3F5;
+$color-bg-dark: #2A2A2E; // 深炭灰：「我的」页头卡等少量深色块
 
-// 品牌晕染：页面顶部一抹极浅的品牌红，向下渐隐到中性灰
-// （用于各页 .page 的 background-image 顶部段；让「白卡+浅灰底」多一层品牌呼吸感）
-$hero-tint: #FBEFF2;
+// 页面顶部晕染：极简方案下近乎纯白，只留一层极淡的暖意
+// （各页 .page 的 background-image 顶部段使用）
+$hero-tint: #FFFFFF;
 
 // 文本色
-$color-text-primary: #1C1C1E;
-$color-text-secondary: #8E8E93;
-$color-text-tertiary: #AEAEB2;
-$color-text-disabled: #C9CDD4;
+$color-text-primary: #1E1E20;
+$color-text-secondary: #86868B;
+$color-text-tertiary: #B5B5BA;
+$color-text-disabled: #C9C9CE;
 $color-text-white: #FFFFFF;
 
 // 边框色
-$color-border: #E5E5EA;
-$color-divider: #F2F3F5;
+$color-border: #EDEDF0;
+$color-divider: #F3F3F5;
+
+// ============================================
+// 新增：方案③专用
+// ============================================
+
+// 主渐变：主按钮、LIVE 标、进度条
+$gradient-primary: linear-gradient(135deg, $color-primary 0%, $color-primary-light 100%);
+
+// 深色渐变：「我的」页头卡
+$gradient-ink: linear-gradient(135deg, #2A2A2E 0%, #48484E 100%);
+
+// 首页轮播大卡：白底 + 细描边 + 右上角一抹珊瑚柔光
+$hero-card-bg: #FFFFFF;
+$hero-card-border: #EDEDF0;
+$hero-card-glow: rgba(255, 107, 107, 0.1);
+
+// 阴影基色（RGB 三元组，供 rgba() 拼接）
+// 中性阴影用于卡片；品牌阴影只用于主按钮的浮起感
+$shadow-rgb-neutral: 30, 30, 40;
+$shadow-rgb-brand: 255, 107, 107;

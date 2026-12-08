@@ -1,0 +1,190 @@
+<!doctype html>
+<html lang='zh-CN'>
+<head>
+<meta charset='utf-8'>
+<title>开播喊我 · 唯美配色方案</title>
+<style>
+.t1{--p:#EE7A9C;--acc:#A98BE8;--btn:linear-gradient(135deg,#F08AA8,#C9A0F0);--bg:#FBF7FA;--tA:#FCE3EC;--tB:#F0E9FC;--t1:#3A2E3E;--t2:#8C8094;--t3:#B8AEBD;--hover:#F7EFF4;--hero:linear-gradient(140deg,#FFD6E1 0%,#F6DAF0 50%,#DDD4FF 100%);--hT:#4A3550;--hS:rgba(74,53,80,.6);--hTag:rgba(255,255,255,.62);--hBtn2:rgba(255,255,255,.6);--glow:rgba(255,255,255,.7);--sh:238,122,156;--ok:#7CCFA8;--warn:#F5B06B;--prof:linear-gradient(135deg,#F6A3BB,#C6B0F6)}
+.t2{--p:#A77BF3;--acc:#F08DB6;--btn:linear-gradient(135deg,#9D7CF4,#F08DB6);--bg:#F7F5FC;--tA:#ECE5FD;--tB:#FCE8F1;--t1:#2C2541;--t2:#857D99;--t3:#B3ADC4;--hover:#F1EDF9;--hero:linear-gradient(155deg,#2A2250 0%,#56408E 45%,#C979A8 82%,#F7B49A 105%);--hT:#FFFFFF;--hS:rgba(255,255,255,.72);--hTag:rgba(255,255,255,.18);--hBtn2:rgba(255,255,255,.18);--glow:rgba(255,190,220,.35);--sh:167,123,243;--ok:#6FD0B0;--warn:#F7B36A;--prof:linear-gradient(135deg,#6E56D6,#E58DB7)}
+.t3{--p:#5E9BD6;--acc:#E99AB4;--btn:linear-gradient(135deg,#66A3DE,#B9A0EA);--bg:#F5F9FC;--tA:#E2EFFA;--tB:#F9E9F0;--t1:#25364A;--t2:#7D8B9B;--t3:#AEB9C5;--hover:#EDF3F8;--hero:linear-gradient(145deg,#CBE4F7 0%,#E3E1F8 55%,#F9DCE6 100%);--hT:#2A3B52;--hS:rgba(42,59,82,.6);--hTag:rgba(255,255,255,.65);--hBtn2:rgba(255,255,255,.62);--glow:rgba(255,255,255,.75);--sh:94,155,214;--ok:#78C8A6;--warn:#F2B26B;--prof:linear-gradient(135deg,#86BCE8,#EFB3C8)}
+*{box-sizing:border-box;margin:0;padding:0}
+body{font-family:-apple-system,'PingFang SC','Microsoft YaHei',sans-serif;background:#ECE9F0;color:var(--t1);padding:32px}
+h1{font-size:22px;margin-bottom:6px}
+.sub{color:#888;font-size:13px;margin-bottom:18px}
+.switch{display:flex;gap:14px;margin-bottom:26px;flex-wrap:wrap}
+.opt{background:#fff;border-radius:14px;padding:12px 16px;cursor:pointer;border:2px solid transparent;width:250px;transition:all .25s}
+.opt.on{border-color:var(--p);box-shadow:0 6px 18px rgba(var(--sh),.22)}
+.opt b{font-size:14px}.opt p{font-size:12px;color:#888;margin:4px 0 10px;line-height:1.5}
+.sw{display:flex;gap:5px}.sw i{width:26px;height:26px;border-radius:7px;display:block;box-shadow:inset 0 0 0 1px rgba(0,0,0,.05)}
+.row{display:flex;gap:28px;flex-wrap:wrap;align-items:flex-start}
+.col{display:flex;flex-direction:column;gap:10px}
+.cap{font-size:13px;font-weight:600;color:#444}
+.ic{width:14px;height:14px;stroke:currentColor;fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;vertical-align:-2px}
+.phone{width:375px;height:760px;border-radius:36px;background:#1a1a1f;padding:10px;box-shadow:0 20px 50px rgba(var(--sh),.22)}
+.screen{width:100%;height:100%;border-radius:28px;overflow:hidden;background:var(--bg);display:flex;flex-direction:column;position:relative;transition:background .3s}
+.nav{height:64px;padding-top:26px;background:var(--tA);text-align:center;font-size:15px;font-weight:600;flex-shrink:0;color:var(--t1)}
+.body{flex:1;overflow-y:auto;background:linear-gradient(180deg,var(--tA) 0,var(--tB) 160px,var(--bg) 340px) no-repeat;padding-bottom:16px}
+.tab{height:56px;background:#fff;display:flex;flex-shrink:0;box-shadow:0 -2px 12px rgba(var(--sh),.06)}
+.tab div{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;font-size:10px;color:var(--t3);gap:3px}
+.tab .ic{width:20px;height:20px}.tab .on{color:var(--p)}
+.hero{margin:16px;height:258px;border-radius:20px;padding:22px;color:var(--hT);position:relative;overflow:hidden;display:flex;flex-direction:column;background:var(--hero);box-shadow:0 10px 28px rgba(var(--sh),.22)}
+.hero::before{content:'';position:absolute;width:200px;height:200px;right:-60px;top:-70px;border-radius:50%;background:radial-gradient(circle,var(--glow),transparent 70%)}
+.hero::after{content:'';position:absolute;width:160px;height:160px;left:-50px;bottom:-70px;border-radius:50%;background:radial-gradient(circle,var(--glow),transparent 70%);opacity:.7}
+.hero>*{position:relative;z-index:1}
+.hh{display:flex;align-items:center;gap:12px;margin-bottom:14px}
+.av{border-radius:50%;display:flex;align-items:center;justify-content:center;color:#fff;font-weight:600;flex-shrink:0;position:relative}
+.hero .av{width:60px;height:60px;font-size:22px;border:3px solid rgba(255,255,255,.7)}
+.hn{font-size:20px;font-weight:700;margin-bottom:5px}
+.ptag{display:inline-block;font-size:11px;padding:2px 9px;border-radius:99px}
+.ptag.h{background:var(--hTag);color:var(--hT)}
+.ptag.l{background:var(--hover);color:var(--t2)}
+.st{display:flex;align-items:center;gap:8px;font-size:16px;font-weight:600;margin-bottom:10px}
+.dot{width:9px;height:9px;border-radius:50%;background:var(--p);animation:blink 1.4s infinite}
+@keyframes blink{0%,100%{box-shadow:0 0 0 0 rgba(var(--sh),.6)}50%{opacity:.75;box-shadow:0 0 0 7px rgba(var(--sh),0)}}
+.rt{font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-bottom:8px}
+.rm{display:flex;gap:16px;font-size:12px;color:var(--hS)}
+.acts{margin-top:auto;display:flex;gap:12px;padding-bottom:8px}
+.btn{height:40px;border-radius:24px;display:flex;align-items:center;justify-content:center;font-size:14px;font-weight:600}
+.btn.pri{flex:1;background:var(--btn);color:#fff;box-shadow:0 6px 14px rgba(var(--sh),.35)}
+.btn.sec{padding:0 18px;background:var(--hBtn2);color:var(--hT);font-weight:500}
+.dots{position:absolute;bottom:9px;left:0;right:0;display:flex;justify-content:center;gap:5px}
+.dots i{width:5px;height:5px;border-radius:3px;background:var(--hS);opacity:.5}.dots i.on{width:14px;opacity:1;background:var(--hT)}
+.sec{padding:0 16px;margin-top:18px}
+.sh{display:flex;align-items:baseline;justify-content:space-between;margin-bottom:10px}
+.stt{font-size:16px;font-weight:600}.stt em{font-style:normal;font-size:12px;color:var(--p);margin-left:6px;font-weight:500}.stt em.g{color:var(--t3)}
+.more{font-size:12px;color:var(--t3)}
+.card{background:#fff;border-radius:16px;padding:14px;display:flex;gap:12px;margin-bottom:10px;align-items:center;box-shadow:0 2px 12px rgba(var(--sh),.09)}
+.card .av{width:48px;height:48px;font-size:18px}
+.av.live::after{content:'';position:absolute;inset:-4px;border-radius:50%;border:2px solid var(--p);animation:ring 1.8s infinite}
+@keyframes ring{0%{transform:scale(1);opacity:1}100%{transform:scale(1.22);opacity:0}}
+.lv{position:absolute;bottom:-6px;left:50%;transform:translateX(-50%);background:var(--btn);color:#fff;font-size:9px;padding:0 5px;border-radius:6px;border:1.5px solid #fff;line-height:13px}
+.ci{flex:1;min-width:0}
+.cn{font-size:15px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.cd{font-size:12px;color:var(--t2);margin-top:3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.cm{font-size:11px;color:var(--t3);margin-top:5px;display:flex;gap:10px;align-items:center}
+.arrow{color:var(--t3)}
+.fbtn{font-size:12px;padding:5px 12px;border-radius:99px;background:var(--hover);color:var(--t2);flex-shrink:0}
+.prof{margin:16px;border-radius:20px;padding:20px;color:#fff;background:var(--prof);box-shadow:0 10px 24px rgba(var(--sh),.28);position:relative;overflow:hidden}
+.prof::before{content:'';position:absolute;width:180px;height:180px;right:-60px;top:-80px;border-radius:50%;background:radial-gradient(circle,rgba(255,255,255,.35),transparent 70%)}
+.prof>*{position:relative}
+.pt{font-size:18px;font-weight:700}.pg{font-size:12px;opacity:.9;margin:4px 0 16px}
+.stats{display:flex;background:rgba(255,255,255,.2);border-radius:12px;padding:12px 0}
+.stats div{flex:1;text-align:center}.stats div+div{border-left:1px solid rgba(255,255,255,.25)}
+.stats b{display:block;font-size:20px}.stats span{font-size:11px;opacity:.9}
+.health{margin:0 16px;background:#fff;border-radius:14px;padding:12px 16px;display:flex;align-items:center;gap:12px;box-shadow:0 2px 12px rgba(var(--sh),.08)}
+.hd{width:10px;height:10px;border-radius:50%;flex-shrink:0;box-shadow:0 0 0 4px var(--hover)}
+.hd.ok{background:var(--ok)}.hd.warn{background:var(--warn);animation:breath 1.6s infinite}
+@keyframes breath{0%,100%{opacity:1}50%{opacity:.45}}
+.ht{font-size:13px}.hs{font-size:11px;color:var(--t3);margin-top:2px}
+.menu{margin:16px;background:#fff;border-radius:14px;overflow:hidden;box-shadow:0 2px 12px rgba(var(--sh),.08)}
+.mi{display:flex;align-items:center;gap:12px;padding:14px 16px;border-bottom:1px solid var(--hover);font-size:14px}
+.mi:last-child{border-bottom:none}
+.mic{width:30px;height:30px;border-radius:9px;display:flex;align-items:center;justify-content:center}
+.mic .ic{width:16px;height:16px}
+.m1{background:var(--tA);color:var(--p)}.m2{background:var(--tB);color:var(--acc)}.m3{background:var(--hover);color:var(--t2)}
+.mi .t{flex:1}
+.ver{text-align:center;font-size:11px;color:var(--t3);padding:12px}
+.nb{margin:16px 16px 10px;background:#fff;border-radius:14px;padding:14px;display:flex;align-items:center;gap:12px;box-shadow:0 2px 12px rgba(var(--sh),.08)}
+.nbi{width:36px;height:36px;border-radius:11px;background:var(--tA);color:var(--p);display:flex;align-items:center;justify-content:center}
+.nbi .ic{width:18px;height:18px}
+.pill{background:var(--btn);color:#fff;font-size:12px;padding:6px 16px;border-radius:99px}
+.quota{margin:0 16px 12px;background:#fff;border-radius:14px;padding:12px 14px;box-shadow:0 2px 12px rgba(var(--sh),.08)}
+.qh{display:flex;justify-content:space-between;font-size:12px;color:var(--t2);margin-bottom:8px}.qh b{color:var(--p)}
+.bar{height:6px;border-radius:3px;background:var(--hover);overflow:hidden}.bar i{display:block;height:100%;width:30%;border-radius:3px;background:var(--btn)}
+.qt{font-size:11px;color:var(--t3);margin-top:6px}
+.add{margin:0 16px;display:flex;gap:10px}
+.inp{flex:1;height:42px;border-radius:21px;background:#fff;border:1.5px solid var(--p);box-shadow:0 0 0 4px rgba(var(--sh),.14);display:flex;align-items:center;padding:0 12px 0 16px;font-size:14px}
+.inp span{flex:1}.inp .x{width:18px;height:18px;border-radius:50%;background:var(--t3);color:#fff;display:flex;align-items:center;justify-content:center}
+.inp .x .ic{width:11px;height:11px;stroke-width:3}
+.addb{height:42px;padding:0 20px;border-radius:21px;background:var(--btn);color:#fff;display:flex;align-items:center;font-size:14px;font-weight:600;box-shadow:0 6px 14px rgba(var(--sh),.3)}
+.cnt{margin:16px 16px 10px;font-size:13px;color:var(--t2)}.cnt b{color:var(--p);font-weight:500}
+</style>
+</head>
+<body class='t1'>
+<svg width='0' height='0' style='position:absolute'>
+<symbol id='eye' viewBox='0 0 24 24'><path d='M1 12s4-7 11-7 11 7 11 7-4 7-11 7S1 12 1 12z'/><circle cx='12' cy='12' r='3'/></symbol>
+<symbol id='clock' viewBox='0 0 24 24'><circle cx='12' cy='12' r='9'/><path d='M12 7v5l3 2'/></symbol>
+<symbol id='bell' viewBox='0 0 24 24'><path d='M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9'/><path d='M13.7 21a2 2 0 0 1-3.4 0'/></symbol>
+<symbol id='info' viewBox='0 0 24 24'><circle cx='12' cy='12' r='9'/><path d='M12 16v-4M12 8h.01'/></symbol>
+<symbol id='home' viewBox='0 0 24 24'><path d='M3 10l9-7 9 7v10a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z'/></symbol>
+<symbol id='star' viewBox='0 0 24 24'><path d='M12 3l2.8 5.7 6.2.9-4.5 4.4 1 6.2L12 17.3 6.5 20.2l1-6.2L3 9.6l6.2-.9z'/></symbol>
+<symbol id='user' viewBox='0 0 24 24'><circle cx='12' cy='8' r='4'/><path d='M4 21c0-4 4-6 8-6s8 2 8 6'/></symbol>
+<symbol id='x' viewBox='0 0 24 24'><path d='M16 8l-8 8M8 8l8 8'/></symbol>
+<symbol id='shield' viewBox='0 0 24 24'><path d='M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z'/><path d='M9 12l2 2 4-4'/></symbol>
+<symbol id='chev' viewBox='0 0 24 24'><path d='M9 6l6 6-6 6'/></symbol>
+</svg>
+
+<h1>开播喊我 · 唯美配色方案</h1>
+<p class='sub'>点下面的色卡切换方案，三屏同步换色。数据为虚构。</p>
+<div class='switch'>
+  <div class='opt on' onclick='pick(1)'><b>① 樱花雾</b><p>樱粉 → 淡紫，浅色轮播卡，最温柔，最贴近现有品牌</p><div class='sw'><i style='background:#EE7A9C'></i><i style='background:#FFD6E1'></i><i style='background:#DDD4FF'></i><i style='background:#A98BE8'></i><i style='background:#FBF7FA'></i></div></div>
+  <div class='opt' onclick='pick(2)'><b>② 暮光</b><p>深紫 → 玫瑰 → 蜜桃，晚霞感深色轮播卡，在播最有氛围</p><div class='sw'><i style='background:#2A2250'></i><i style='background:#56408E'></i><i style='background:#C979A8'></i><i style='background:#F7B49A'></i><i style='background:#A77BF3'></i></div></div>
+  <div class='opt' onclick='pick(3)'><b>③ 海盐</b><p>雾蓝 + 一点樱粉，清爽安静，和现在差别最大</p><div class='sw'><i style='background:#5E9BD6'></i><i style='background:#CBE4F7'></i><i style='background:#E3E1F8'></i><i style='background:#F9DCE6'></i><i style='background:#E99AB4'></i></div></div>
+</div>
+
+<div class='row'>
+<div class='col'><div class='cap'>首页 · 有人在播</div>
+<div class='phone'><div class='screen'>
+  <div class='nav'>开播喊我</div>
+  <div class='body'>
+    <div class='hero'>
+      <div class='hh'><div class='av' style='background:#B9A3F5'>杰</div><div><div class='hn'>阿杰游戏</div><span class='ptag h'>抖音 · 游戏</span></div></div>
+      <div class='st'><div class='dot'></div>正在直播</div>
+      <div class='rt'>今晚冲王者！老粉进来唠嗑，抽三个皮肤</div>
+      <div class='rm'><span><svg class='ic'><use href='#eye'/></svg> 1.2万 在线</span><span><svg class='ic'><use href='#clock'/></svg> 已播 1小时23分</span></div>
+      <div class='acts'><div class='btn pri'>进入直播间</div><div class='btn sec'>详情</div></div>
+      <div class='dots'><i class='on'></i><i></i></div>
+    </div>
+    <div class='sec'>
+      <div class='sh'><div class='stt'>直播中<em>2 位</em></div><div class='more'>管理订阅 ›</div></div>
+      <div class='card'><div class='av live' style='background:#B9A3F5'>杰<span class='lv'>LIVE</span></div><div class='ci'><div class='cn'>阿杰游戏</div><div class='cd'>今晚冲王者！老粉进来唠嗑，抽三个皮肤</div><div class='cm'><span><svg class='ic'><use href='#eye'/></svg> 1.2万</span><span><svg class='ic'><use href='#clock'/></svg> 1:23</span></div></div><svg class='ic arrow'><use href='#chev'/></svg></div>
+      <div class='card'><div class='av live' style='background:#F5B8A0'>鹿<span class='lv'>LIVE</span></div><div class='ci'><div class='cn'>小鹿唱歌</div><div class='cd'>深夜点歌台 · 你点我唱</div><div class='cm'><span><svg class='ic'><use href='#eye'/></svg> 3,481</span><span><svg class='ic'><use href='#clock'/></svg> 0:12</span></div></div><svg class='ic arrow'><use href='#chev'/></svg></div>
+    </div>
+    <div class='sec'>
+      <div class='sh'><div class='stt'>未开播<em class='g'>3 位</em></div></div>
+      <div class='card'><div class='av' style='background:#9FD6C9'>王</div><div class='ci'><div class='cn'>老王户外</div><div class='cm'><span><svg class='ic'><use href='#clock'/></svg> 上次开播 3 小时前</span></div></div><svg class='ic arrow'><use href='#chev'/></svg></div>
+    </div>
+  </div>
+  <div class='tab'><div class='on'><svg class='ic'><use href='#home'/></svg>首页</div><div><svg class='ic'><use href='#star'/></svg>订阅</div><div><svg class='ic'><use href='#user'/></svg>我的</div></div>
+</div></div></div>
+
+<div class='col'><div class='cap'>我的</div>
+<div class='phone'><div class='screen'>
+  <div class='nav'>我的</div>
+  <div class='body'>
+    <div class='prof'><div class='pt'>开播喊我</div><div class='pg'>晚上好，2 位主播正在直播</div>
+      <div class='stats'><div><b>5</b><span>订阅主播</span></div><div><b>2</b><span>直播中</span></div><div><b>3</b><span>剩余提醒</span></div></div></div>
+    <div class='health'><div class='hd ok'></div><div style='flex:1'><div class='ht'>云端巡检正常</div><div class='hs'>守护者正常，最近一轮 1 分钟前</div></div><svg class='ic arrow'><use href='#chev'/></svg></div>
+    <div class='health' style='margin-top:10px'><div class='hd warn'></div><div style='flex:1'><div class='ht'>巡检有异常 <span style='color:var(--t3);font-size:11px'>（异常态示意）</span></div><div class='hs'>连续失败 3 轮</div></div><svg class='ic arrow'><use href='#chev'/></svg></div>
+    <div class='menu'>
+      <div class='mi'><div class='mic m1'><svg class='ic'><use href='#bell'/></svg></div><span class='t'>开播提醒设置</span><svg class='ic arrow'><use href='#chev'/></svg></div>
+      <div class='mi'><div class='mic m2'><svg class='ic'><use href='#shield'/></svg></div><span class='t'>巡检状态详情</span><svg class='ic arrow'><use href='#chev'/></svg></div>
+      <div class='mi'><div class='mic m3'><svg class='ic'><use href='#info'/></svg></div><span class='t'>关于我们</span><svg class='ic arrow'><use href='#chev'/></svg></div>
+    </div>
+    <div class='ver'>开播喊我 v1.0.5</div>
+  </div>
+  <div class='tab'><div><svg class='ic'><use href='#home'/></svg>首页</div><div><svg class='ic'><use href='#star'/></svg>订阅</div><div class='on'><svg class='ic'><use href='#user'/></svg>我的</div></div>
+</div></div></div>
+
+<div class='col'><div class='cap'>订阅</div>
+<div class='phone'><div class='screen'>
+  <div class='nav'>订阅</div>
+  <div class='body'>
+    <div class='nb'><div class='nbi'><svg class='ic'><use href='#bell'/></svg></div><div style='flex:1'><div style='font-size:14px;font-weight:600'>开播提醒</div><div style='font-size:11px;color:var(--t2);margin-top:2px'>云端每分钟巡检，开播推送微信</div></div><div class='pill'>开启</div></div>
+    <div class='quota'><div class='qh'><span>剩余提醒次数</span><b>3 次</b></div><div class='bar'><i></i></div><div class='qt'>每点一次「允许」多攒 1 次，开播时消耗</div></div>
+    <div class='add'><div class='inp'><span>54681081079</span><div class='x'><svg class='ic'><use href='#x'/></svg></div></div><div class='addb'>添加</div></div>
+    <div class='cnt'>共 5 位订阅 <b>· 2 位直播中</b></div>
+    <div style='padding:0 16px'>
+      <div class='card'><div class='av live' style='background:#B9A3F5'>杰<span class='lv'>LIVE</span></div><div class='ci'><div class='cn'>阿杰游戏</div><div class='cm'><span class='ptag l'>抖音</span><span>游戏</span></div></div><div class='fbtn'>已关注</div></div>
+      <div class='card'><div class='av' style='background:#9FD6C9'>王</div><div class='ci'><div class='cn'>老王户外</div><div class='cm'><span class='ptag l'>抖音</span><span>户外</span></div></div><div class='fbtn'>已关注</div></div>
+      <div class='card'><div class='av' style='background:#F3A6C4'>糖</div><div class='ci'><div class='cn'>糖糖的日常</div><div class='cm'><span class='ptag l'>抖音</span><span>生活</span></div></div><div class='fbtn'>已关注</div></div>
+    </div>
+  </div>
+  <div class='tab'><div><svg class='ic'><use href='#home'/></svg>首页</div><div class='on'><svg class='ic'><use href='#star'/></svg>订阅</div><div><svg class='ic'><use href='#user'/></svg>我的</div></div>
+</div></div></div>
+</div>
+<script>
+function pick(n){document.body.className='t'+n;document.querySelectorAll('.opt').forEach(function(e,i){e.classList.toggle('on',i===n-1)})}
+</script>
+</body>
+</html>

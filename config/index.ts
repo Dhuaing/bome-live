@@ -1,5 +1,7 @@
 import { defineConfig, type UserConfigExport } from '@tarojs/cli';
 import TsconfigPathsPlugin from 'tsconfig-paths-webpack-plugin';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import devConfig from './dev';
 import prodConfig from './prod';
 // https://taro-docs.jd.com/docs/next/config#defineconfig-辅助函数
@@ -12,6 +14,8 @@ export default defineConfig<'webpack5'>(async (merge) => {
       '缺少 TCB_ENV_ID：构建前请设置云开发环境 ID（见 .env.example / AGENTS.md 构建 SOP）'
     );
   }
+  // 版本号唯一来源是 package.json，编译期注入，发版不用再手改页面文案
+  const appVersion: string = JSON.parse(readFileSync(resolve(__dirname, '../package.json'), 'utf8')).version || '';
   const gatewayHost =
     process.env.TCB_GATEWAY_HOST ||
     `${envId}-1488077222.ap-shanghai.app.tcloudbase.com`;
@@ -39,6 +43,7 @@ export default defineConfig<'webpack5'>(async (merge) => {
       // 订阅消息模板 ID（见 docs/小程序注册与云开发迁移指引.md 第 7 步）
       // 留空表示未配置：前端据此隐藏「开启提醒」入口，不假装可用
       'process.env.TARO_APP_SUBS_TEMPLATE_ID': JSON.stringify(process.env.SUBS_TEMPLATE_ID || ''),
+      'process.env.TARO_APP_VERSION': JSON.stringify(appVersion),
     },
     copy: {
       patterns: [],

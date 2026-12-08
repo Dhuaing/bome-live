@@ -1,0 +1,6 @@
+// 全局 image 默认 display:block，图标要能和文字同行排列
+.icon {
+  display: inline-block;
+  flex-shrink: 0;
+  vertical-align: middle;
+}

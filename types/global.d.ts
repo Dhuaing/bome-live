@@ -30,5 +30,7 @@ declare namespace NodeJS {
     TARO_APP_CLOUD_ENV_ID?: string
     /** 云函数 HTTP 网关域名（同上） */
     TARO_APP_CLOUD_GATEWAY_HOST?: string
+    /** 应用版本号（同上，取自 package.json） */
+    TARO_APP_VERSION?: string
   }
 }

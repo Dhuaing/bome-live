@@ -1,0 +1,70 @@
+@use '@/styles/variables.scss' as *;
+
+// 流光底：浅灰 → 更浅 → 浅灰，横向扫过
+.block {
+  background: linear-gradient(90deg, #efeff2 25%, #f7f7f9 37%, #efeff2 63%);
+  background-size: 400% 100%;
+  animation: shimmer 1.4s ease infinite;
+  border-radius: $radius-sm;
+}
+
+@keyframes shimmer {
+  0% {
+    background-position: 100% 50%;
+  }
+  100% {
+    background-position: 0 50%;
+  }
+}
+
+// 与首页 .heroSwiper 同高同圆角
+.hero {
+  height: 620rpx;
+  border-radius: $radius-xl;
+  margin-bottom: $spacing-xl;
+}
+
+.title {
+  width: 180rpx;
+  height: 36rpx;
+  margin-bottom: $spacing-md;
+}
+
+// 与 StreamerCard .card 同款外框
+.card {
+  display: flex;
+  align-items: center;
+  background: $color-bg-card;
+  border-radius: $radius-lg;
+  padding: $spacing-lg;
+  margin-bottom: $spacing-md;
+  box-shadow: $shadow-card;
+}
+
+.avatar {
+  flex-shrink: 0;
+  width: 96rpx;
+  height: 96rpx;
+  border-radius: 50%;
+}
+
+.lines {
+  flex: 1;
+  min-width: 0;
+  margin-left: $spacing-md;
+}
+
+.lineName {
+  height: 30rpx;
+}
+
+.lineDesc {
+  height: 24rpx;
+  margin-top: $spacing-sm;
+}
+
+.lineMeta {
+  width: 35%;
+  height: 20rpx;
+  margin-top: $spacing-sm;
+}

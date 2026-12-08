@@ -1,5 +1,12 @@
 @use '@/styles/variables.scss' as *;
 
+// 头像尺寸（rpx）与对应的描边/小标比例
+$avatar-sizes: (
+  sm: 64rpx,
+  md: 96rpx,
+  lg: 160rpx
+);
+
 .avatarWrap {
   position: relative;
   display: inline-block;
@@ -7,50 +14,87 @@
 }
 
 .avatar {
+  position: relative;
+  z-index: 1;
+  width: 100%;
+  height: 100%;
   border-radius: 50%;
   background: $color-bg-hover;
 }
 
-.sm {
-  width: 64rpx;
-  height: 64rpx;
-  .avatar {
-    width: 64rpx;
-    height: 64rpx;
+@each $key, $px in $avatar-sizes {
+  .#{$key} {
+    width: $px;
+    height: $px;
   }
 }
 
-.md {
-  width: 96rpx;
-  height: 96rpx;
-  .avatar {
-    width: 96rpx;
-    height: 96rpx;
-  }
+// 在播时头像本身加一圈白边，和外圈脉冲拉开层次
+.living .avatar {
+  box-shadow: 0 0 0 3rpx $color-bg-card;
 }
 
-.lg {
-  width: 160rpx;
-  height: 160rpx;
-  .avatar {
-    width: 160rpx;
-    height: 160rpx;
-  }
-}
-
+// 脉冲描边：从头像边缘向外扩散并淡出
 .liveRing {
   position: absolute;
-  bottom: -2rpx;
-  right: -2rpx;
-  width: 24rpx;
-  height: 24rpx;
+  top: -6rpx;
+  left: -6rpx;
+  right: -6rpx;
+  bottom: -6rpx;
   border-radius: 50%;
-  background: $color-success;
-  border: 4rpx solid #fff;
+  border: 3rpx solid $color-primary;
+  animation: livePulse 1.8s ease-out infinite;
+  pointer-events: none;
+}
+
+@keyframes livePulse {
+  0% {
+    transform: scale(1);
+    opacity: 1;
+  }
+  100% {
+    transform: scale(1.22);
+    opacity: 0;
+  }
+}
+
+// LIVE 小标：底部居中、白描边，压在头像下沿
+.liveTag {
+  position: absolute;
+  z-index: 2;
+  left: 50%;
+  bottom: -10rpx;
+  transform: translateX(-50%);
+  padding: 0 10rpx;
+  border-radius: 12rpx;
+  border: 3rpx solid $color-bg-card;
+  background: $gradient-primary;
+  color: $color-text-white;
+  font-size: 16rpx;
+  font-weight: $font-weight-bold;
+  line-height: 24rpx;
+  letter-spacing: 1rpx;
+  white-space: nowrap;
+}
+
+.sm .liveTag {
+  bottom: -8rpx;
+  padding: 0 6rpx;
+  font-size: 14rpx;
+  line-height: 20rpx;
 }
 
 .lg .liveRing {
-  width: 32rpx;
-  height: 32rpx;
-  border-width: 6rpx;
+  top: -8rpx;
+  left: -8rpx;
+  right: -8rpx;
+  bottom: -8rpx;
+  border-width: 4rpx;
+}
+
+.lg .liveTag {
+  bottom: -12rpx;
+  padding: 2rpx 16rpx;
+  font-size: 20rpx;
+  line-height: 28rpx;
 }

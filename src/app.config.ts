@@ -13,7 +13,7 @@ export default defineAppConfig({
   },
   tabBar: {
     color: '#8E8E93',
-    selectedColor: '#FE2C55',
+    selectedColor: '#FF6B6B',
     backgroundColor: '#FFFFFF',
     borderStyle: 'white',
     // 注意：微信小程序 tabBar 的 iconPath 只支持 png/jpg/jpeg，不支持 svg。

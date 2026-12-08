@@ -21,13 +21,21 @@
 }
 
 .notifyInfo {
+  flex: 1;
+  min-width: 0; // 允许收缩，长副标题不挤压「开启」按钮
+  margin-right: $spacing-md;
   display: flex;
   align-items: center;
 }
 
 .notifyIcon {
-  font-size: 40rpx;
+  flex-shrink: 0;
+  width: 48rpx;
+  height: 48rpx;
   margin-right: $spacing-sm;
+  display: flex;
+  align-items: center;
+  justify-content: center;
 }
 
 .notifyText {
@@ -49,7 +57,7 @@
   height: $button-height-sm;
   padding: 0 $spacing-lg;
   border-radius: $radius-button;
-  background: $color-primary;
+  background: $gradient-primary;
   color: $color-text-white;
   font-size: $font-size-sm;
   display: flex;
@@ -67,25 +75,50 @@
   opacity: 0.6;
 }
 
-// 额度账本徽章：一屏一行的低亮度信息条，避免喧宾夺主
-.quotaChip {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
+// 额度账本：标题 + 进度条 + 说明（满格 = QUOTA_BAR_CAP 条，只是视觉刻度）
+.quotaCard {
   background: $color-bg-card;
-  margin: -$spacing-md $spacing-lg $spacing-lg; // 上边距贴近 notifyBar，视觉成一组
+  margin: 0 $spacing-lg $spacing-lg; // 不用负边距：避免与 notifyBar 外边距合并后挤在一起
   padding: $spacing-md $spacing-lg;
   border-radius: $radius-lg;
   box-shadow: $shadow-card;
 }
 
+.quotaHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: $spacing-sm;
+}
+
+.quotaLabel {
+  font-size: $font-size-sm;
+  color: $color-text-secondary;
+}
+
 .quotaNum {
   font-size: $font-size-sm;
   color: $color-primary;
-  font-weight: $font-weight-medium;
+  font-weight: $font-weight-semibold;
+}
+
+.quotaTrack {
+  height: 12rpx;
+  border-radius: $radius-round;
+  background: $color-bg-hover;
+  overflow: hidden;
+}
+
+.quotaFill {
+  height: 100%;
+  border-radius: $radius-round;
+  background: $gradient-primary;
+  transition: width $transition-base;
 }
 
 .quotaHint {
+  display: block;
+  margin-top: $spacing-xs;
   font-size: $font-size-xs;
   color: $color-text-tertiary;
 }
@@ -99,10 +132,15 @@
   padding-left: $spacing-lg;
   border-radius: $radius-lg;
   box-shadow: $shadow-card;
+  // 透明描边占位，聚焦时换色，不改尺寸不跳
+  border: 2rpx solid transparent;
+  transition: border-color $transition-fast, box-shadow $transition-fast;
 }
 
 .addInput {
   flex: 1;
+  width: 0;
+  min-width: 0; // 小程序 input 有固有宽度，不加会把清除/添加按钮挤出去
   height: $button-height-md;
   font-size: $font-size-md;
   color: $color-text-primary;
@@ -114,7 +152,7 @@
   padding: 0 $spacing-lg;
   margin-left: $spacing-sm;
   border-radius: $radius-button;
-  background: $color-primary;
+  background: $gradient-primary;
   color: $color-text-white;
   font-size: $font-size-md;
   display: flex;
@@ -146,10 +184,33 @@
 .liveTag {
   display: inline-flex;
   align-items: center;
-  background: rgba(254, 44, 85, 0.1);
+  background: rgba(255, 107, 107, 0.1);
   color: $color-primary;
   font-size: $font-size-xs;
   padding: 4rpx 14rpx;
   border-radius: $radius-round;
   margin-left: $spacing-sm;
+}
+
+// 输入框聚焦态：珊瑚色描边 + 外发光
+.addBarFocused {
+  border-color: $color-primary;
+  box-shadow: 0 0 0 6rpx rgba(255, 107, 107, 0.12), $shadow-card;
+}
+
+// 清除按钮：有输入时才出现
+.clearBtn {
+  flex-shrink: 0;
+  width: 36rpx;
+  height: 36rpx;
+  margin-left: $spacing-sm;
+  border-radius: 50%;
+  background: $color-text-disabled;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.clearBtn.pressed {
+  opacity: 0.6;
 }

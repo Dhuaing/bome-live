@@ -3,11 +3,13 @@ import { View, Text, Image, Button } from '@tarojs/components';
 import Taro, { useRouter, useShareAppMessage, useShareTimeline } from '@tarojs/taro';
 import classnames from 'classnames';
 import { platformMap } from '@/constants/platform';
+import { withAlpha } from '@/utils/color';
 import { formatCount, formatDuration } from '@/utils/time';
 import { resolveRoomUrl } from '@/utils/followRecord';
 import { useStreamerStore } from '@/store/streamer';
 import { useLiveStatus } from '@/hooks/useLiveStatus';
 import EmptyState from '@/components/EmptyState';
+import Icon from '@/components/Icon';
 import styles from './index.module.scss';
 
 const StreamerDetailPage: React.FC = () => {
@@ -33,7 +35,7 @@ const StreamerDetailPage: React.FC = () => {
   if (!uniqueId) {
     return (
       <View className={styles.page}>
-        <EmptyState text="缺少主播参数" icon="❓" />
+        <EmptyState text="缺少主播参数" icon="help" />
       </View>
     );
   }
@@ -76,7 +78,7 @@ const StreamerDetailPage: React.FC = () => {
           <View className={styles.platformRow}>
             <Text
               className={styles.platformTag}
-              style={{ background: platform.color + '15', color: platform.color }}
+              style={{ background: withAlpha(platform.color, 0.08), color: platform.color }}
             >
               {platform.name}
             </Text>
@@ -99,12 +101,13 @@ const StreamerDetailPage: React.FC = () => {
             <>
               <View className={styles.statusRow}>
                 <View className={styles.liveDot} />
-                <Text className={styles.statusText}>正在直播 {loading ? '(刷新中...)' : ''}</Text>
+                <Text className={styles.statusText}>正在直播</Text>
+                <View className={classnames(styles.syncDot, loading && styles.syncing)} />
               </View>
               <Text className={styles.roomTitle}>{displayRoomTitle}</Text>
               <View className={styles.roomMeta}>
-                <Text className={styles.metaItem}>👁 {formatCount(liveStatus?.viewerCount || 0)}</Text>
-                <Text className={styles.metaItem}>⏱ {formatDuration(liveStatus?.liveStartTime || 0)}</Text>
+                <View className={styles.metaItem}><Icon name="eye" size={24} className={styles.metaIcon} /><Text>{formatCount(liveStatus?.viewerCount || 0)}</Text></View>
+                <View className={styles.metaItem}><Icon name="clock" size={24} className={styles.metaIcon} /><Text>{formatDuration(liveStatus?.liveStartTime || 0)}</Text></View>
               </View>
               <Button className={styles.enterBtn} hoverClass={styles.pressed} hoverStayTime={80} onClick={handleCopyRoom}>
                 进入直播间
@@ -112,7 +115,10 @@ const StreamerDetailPage: React.FC = () => {
             </>
           ) : (
             <>
-              <Text className={styles.offlineStatus}>暂未开播 {loading ? '(检测中...)' : ''}</Text>
+              <View className={styles.statusRow}>
+                <Text className={styles.offlineStatus}>暂未开播</Text>
+                <View className={classnames(styles.syncDot, loading && styles.syncing)} />
+              </View>
               {displayRoomTitle ? (
                 <Text className={styles.roomTitle}>最近直播间：{displayRoomTitle}</Text>
               ) : null}
@@ -126,11 +132,19 @@ const StreamerDetailPage: React.FC = () => {
 
       <View className={styles.description}>
         <Text className={styles.descTitle}>主播信息</Text>
-        <Text className={styles.descContent}>
-          {displayName}
-          {'\n'}抖音号：{uniqueId}
-          {'\n'}直播间：{displayRoomUrl}
-        </Text>
+        <View className={styles.infoRow}>
+          <Text className={styles.infoLabel}>昵称</Text>
+          <Text className={styles.infoValue}>{displayName}</Text>
+        </View>
+        <View className={styles.infoRow}>
+          <Text className={styles.infoLabel}>抖音号</Text>
+          <Text className={styles.infoValue}>{uniqueId}</Text>
+        </View>
+        {/* 原始 URL 很长会撑破布局：不直接展示，点整行复制 */}
+        <View className={styles.infoRow} hoverClass={styles.pressed} hoverStayTime={80} onClick={handleCopyRoom}>
+          <Text className={styles.infoLabel}>直播间链接</Text>
+          <Text className={styles.infoAction}>复制</Text>
+        </View>
       </View>
     </View>
   );

@@ -8,8 +8,15 @@
   padding: $spacing-xl * 2 $spacing-lg;
 }
 
-.icon {
-  font-size: 96rpx;
+// 图标浅灰圆底
+.iconWrap {
+  width: 112rpx;
+  height: 112rpx;
+  border-radius: 50%;
+  background: $color-bg-hover;
+  display: flex;
+  align-items: center;
+  justify-content: center;
   margin-bottom: $spacing-md;
 }
 

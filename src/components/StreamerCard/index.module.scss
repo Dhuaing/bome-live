@@ -68,11 +68,6 @@
   @include text-ellipsis;
 }
 
-.lastLive {
-  font-size: $font-size-xs;
-  color: $color-text-tertiary;
-}
-
 .bottomRow {
   display: flex;
   align-items: center;
@@ -113,4 +108,24 @@
 .followed {
   background: $color-bg-hover;
   color: $color-text-secondary;
+}
+
+// 不显示关注按钮时的右侧箭头（整卡可点，进入详情）
+.chevron {
+  flex-shrink: 0;
+  align-self: center;
+  margin-left: $spacing-sm;
+  font-size: $font-size-xl;
+  line-height: 1;
+  color: $color-text-tertiary;
+}
+
+// 图标 + 文字同行：Text 里不能嵌 Image，外层改 View 后需要 flex 对齐
+.metaItem {
+  display: inline-flex;
+  align-items: center;
+}
+
+.metaIcon {
+  margin-right: 6rpx;
 }

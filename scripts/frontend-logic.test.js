@@ -118,7 +118,7 @@ const ZERO_QUOTA = { num: '0 条可推', hint: '点「开启」或下次打开�
 test('describeQuota：有余额显示条数与累计推送数', () => {
   assert.deepStrictEqual(describeQuota({ quota: 3, totalSpent: 7 }), {
     num: '3 条可推',
-    hint: '已推送 7 次 · 打开本页自动续攒'
+    hint: '已推送 7 条 · 打开本页自动续攒'
   });
 });
 

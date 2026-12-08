@@ -28,29 +28,27 @@
   border-radius: $radius-xl;
   overflow: hidden;
   padding: $spacing-xl;
-  color: $color-text-white;
-  background: $color-bg-dark;
+  color: $color-text-primary;
+  background: $hero-card-bg;
+  border: 1rpx solid $hero-card-border;
+  box-shadow: 0 2rpx 8rpx rgba(30, 30, 40, 0.04), 0 12rpx 32rpx rgba(30, 30, 40, 0.06);
 }
 
 .heroLiving {
-  // 在播：品牌红从左上切入，三段式亮-暗-更深，滚动的光感比平铺黑红更立体
-  background: linear-gradient(135deg, #43101d 0%, #2b0a15 45%, #17171a 100%);
+  // 在播：白卡 + 右上角一抹珊瑚柔光（极简方案下品牌色只点在「正在发生」的地方）
+  background: $hero-card-bg;
 
   &::before {
     content: '';
     position: absolute;
-    top: 0;
-    left: 0;
-    right: 0;
-    bottom: 0;
-    background: linear-gradient(135deg, rgba(254, 44, 85, 0.3) 0%, transparent 55%);
+    top: -120rpx;
+    right: -120rpx;
+    width: 420rpx;
+    height: 420rpx;
+    border-radius: 50%;
+    background: radial-gradient(circle, $hero-card-glow 0%, transparent 70%);
     pointer-events: none;
   }
-}
-
-.heroOffline {
-  // 离线：近黑的冷灰，避免与页面浅灰底打架；底部留微弱品牌辉光呼应页面顶部
-  background: linear-gradient(135deg, #242428 0%, #131316 100%);
 }
 
 .heroHeader {
@@ -66,7 +64,8 @@
   height: 120rpx;
   border-radius: 50%;
   margin-right: $spacing-md;
-  border: 4rpx solid rgba(255, 255, 255, 0.3);
+  border: 4rpx solid $color-bg-card;
+  box-shadow: 0 4rpx 16rpx rgba(30, 30, 40, 0.1);
 }
 
 .heroInfo {
@@ -85,7 +84,8 @@
   font-size: $font-size-xs;
   padding: 2rpx 14rpx;
   border-radius: $radius-round;
-  background: rgba(255, 255, 255, 0.15);
+  background: $color-bg-hover;
+  color: $color-text-secondary;
 }
 
 .heroStatus {
@@ -114,17 +114,12 @@
   0%,
   100% {
     opacity: 1;
-    box-shadow: 0 0 0 0 rgba(254, 44, 85, 0.6);
+    box-shadow: 0 0 0 0 rgba(255, 107, 107, 0.6);
   }
   50% {
     opacity: 0.7;
-    box-shadow: 0 0 0 12rpx rgba(254, 44, 85, 0);
+    box-shadow: 0 0 0 12rpx rgba(255, 107, 107, 0);
   }
-}
-
-.statusOffline {
-  font-size: $font-size-lg;
-  color: rgba(255, 255, 255, 0.6);
 }
 
 .heroRoom {
@@ -136,7 +131,7 @@
 .roomTitle {
   display: block; // Text 默认 inline，text-ellipsis 需要 block 才生效
   font-size: $font-size-md;
-  color: rgba(255, 255, 255, 0.9);
+  color: $color-text-primary;
   margin-bottom: $spacing-sm;
   @include text-ellipsis;
 }
@@ -145,7 +140,7 @@
   display: flex;
   align-items: center;
   font-size: $font-size-sm;
-  color: rgba(255, 255, 255, 0.6);
+  color: $color-text-secondary;
 }
 
 .roomMetaItem {
@@ -163,7 +158,8 @@
   @include button-reset;
   flex: 1;
   height: $button-height-md;
-  background: linear-gradient(135deg, $color-primary 0%, $color-primary-light 100%);
+  background: $gradient-primary;
+  box-shadow: 0 8rpx 24rpx rgba(255, 107, 107, 0.28);
   color: $color-text-white;
   font-size: $font-size-md;
   font-weight: $font-weight-semibold;
@@ -175,8 +171,8 @@
   @include button-reset;
   height: $button-height-md;
   padding: 0 $spacing-lg;
-  background: rgba(255, 255, 255, 0.15);
-  color: $color-text-white;
+  background: $color-bg-hover;
+  color: $color-text-primary;
   font-size: $font-size-md;
   border-radius: $radius-button;
   transition: opacity $transition-fast;
@@ -193,14 +189,6 @@
 .secondaryBtn:active,
 .secondaryBtn.pressed {
   opacity: 0.8;
-}
-
-.offlineTip {
-  position: relative;
-  z-index: 1;
-  font-size: $font-size-sm;
-  color: rgba(255, 255, 255, 0.5);
-  line-height: 1.6;
 }
 
 .section {
@@ -226,33 +214,66 @@
   color: $color-text-tertiary;
 }
 
-.quickEntry {
-  display: flex;
-  justify-content: space-between;
-  margin-bottom: $spacing-lg;
-}
-
-.quickItem {
-  display: flex;
-  flex-direction: column;
+// 图标 + 文字同行：Text 里不能嵌 Image，外层改 View 后需要 flex 对齐
+.roomMetaItem {
+  display: inline-flex;
   align-items: center;
-  width: 25%;
 }
 
-.quickIcon {
+.metaIcon {
+  margin-right: 6rpx;
+}
+
+// 加载骨架：与 .heroSection 同款内边距，数据到达时轮播位置不跳
+.skeletonWrap {
+  padding: $spacing-lg $spacing-lg 0;
+}
+
+// 没人在播时的汇总卡：不进 Swiper，高度随内容
+.heroSummary {
+  height: auto;
+}
+
+.summaryIcon {
   width: 88rpx;
   height: 88rpx;
-  border-radius: $radius-lg;
-  background: $color-bg-card;
+  border-radius: 50%;
+  background: rgba(255, 107, 107, 0.1);
   display: flex;
   align-items: center;
   justify-content: center;
-  font-size: 44rpx;
-  margin-bottom: $spacing-xs;
-  box-shadow: $shadow-card;
+  margin-bottom: $spacing-md;
 }
 
-.quickText {
+.summaryTitle {
+  display: block;
+  font-size: $font-size-xl;
+  font-weight: $font-weight-semibold;
+  color: $color-text-primary;
+  margin-bottom: $spacing-xs;
+}
+
+.summarySub {
+  display: block;
   font-size: $font-size-sm;
   color: $color-text-secondary;
+  line-height: 1.6;
+  margin-bottom: $spacing-lg;
+}
+
+// 分组标题：标题 + 人数
+.titleRow {
+  display: flex;
+  align-items: baseline;
+}
+
+.groupCount {
+  margin-left: $spacing-xs;
+  font-size: $font-size-sm;
+  font-weight: $font-weight-medium;
+  color: $color-primary;
+}
+
+.groupCountMuted {
+  color: $color-text-tertiary;
 }

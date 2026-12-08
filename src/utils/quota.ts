@@ -21,11 +21,24 @@ export function describeQuota(q: QuotaLike | null | undefined): QuotaDisplay {
   if (quota > 0) {
     return {
       num: `${quota} 条可推`,
-      hint: `已推送 ${spent} 次 · 打开本页自动续攒`
+      hint: `已推送 ${spent} 条 · 打开本页自动续攒`
     };
   }
   return {
     num: '0 条可推',
     hint: '点「开启」或下次打开本页攒额度'
   };
+}
+
+/** 进度条满格对应的条数：只是视觉刻度，不是额度上限 */
+export const QUOTA_BAR_CAP = 5;
+
+/**
+ * 额度进度 0~1（与 describeQuota 同一判据：非法值/负数按 0，宁虚低不虚高）。
+ * 超过 cap 时满格。
+ */
+export function quotaProgress(q: QuotaLike | null | undefined, cap: number = QUOTA_BAR_CAP): number {
+  const quota = q && Number.isFinite(q.quota) && q.quota > 0 ? Math.floor(q.quota) : 0;
+  const c = Number.isFinite(cap) && cap > 0 ? cap : QUOTA_BAR_CAP;
+  return Math.min(1, quota / c);
 }
