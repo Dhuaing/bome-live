@@ -11,7 +11,8 @@ interface StreamerStore {
   followedIds: string[];
   loading: boolean;
   isFollowed: (uniqueId?: string) => boolean;
-  toggleFollow: (target: FollowTarget) => Promise<void>;
+  /** 返回 true 表示服务端写入成功，false 表示校验未通过 / 重复点击 / 写入失败并已回滚 */
+  toggleFollow: (target: FollowTarget) => Promise<boolean>;
   refreshFollows: () => Promise<void>;
 }
 
@@ -51,25 +52,24 @@ export const StreamerProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   );
 
   const toggleFollow = useCallback(
-    async (target: FollowTarget) => {
+    async (target: FollowTarget): Promise<boolean> => {
       const uniqueId = String(target?.uniqueId || '').trim();
       if (!isValidUniqueId(uniqueId)) {
         Taro.showToast({ title: '该主播未接入抖音号', icon: 'none' });
-        return;
+        return false;
       }
       // in-flight 去重：同一主播请求没回来之前，重复点击直接忽略
       // （防网络慢时双击 → 两路并发请求 → 云端 findExisting 读-写窗口双插）
-      if (pendingFollows.has(uniqueId)) return;
+      if (pendingFollows.has(uniqueId)) return false;
       pendingFollows.add(uniqueId);
 
       const action = followedIds.includes(uniqueId) ? 'unfollow' : 'follow';
       const prevFollows = follows;
-      const prevIds = followedIds;
 
       // 乐观更新：记录结构由 buildFollowRecord 统一构造，
       // 与 H5 服务端、云函数使用同一套规则
       if (action === 'follow') {
-        setFollowedIds([...prevIds, uniqueId]);
+        setFollowedIds((prev) => (prev.includes(uniqueId) ? prev : [...prev, uniqueId]));
         setFollows((prev) =>
           prev.some((f) => f.uniqueId === uniqueId)
             ? prev
@@ -79,7 +79,7 @@ export const StreamerProvider: React.FC<{ children: React.ReactNode }> = ({ chil
               ]
         );
       } else {
-        setFollowedIds(prevIds.filter((x) => x !== uniqueId));
+        setFollowedIds((prev) => prev.filter((x) => x !== uniqueId));
         setFollows((prev) => prev.filter((f) => f.uniqueId !== uniqueId));
       }
 
@@ -90,6 +90,7 @@ export const StreamerProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         } else {
           await cloudFollowRepository.unfollow(uniqueId);
         }
+        return true;
       } catch (e: any) {
         console.error('[StreamerStore] toggleFollow failed:', e);
         // 回滚按 id 差异恢复（函数式 setState），不用整表快照——
@@ -110,6 +111,7 @@ export const StreamerProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           }
         }
         Taro.showToast({ title: e?.message || '操作失败', icon: 'none' });
+        return false;
       } finally {
         pendingFollows.delete(uniqueId);
       }

@@ -1,11 +1,10 @@
 @use '@/styles/variables.scss' as *;
 
-// 流光底：浅灰 → 更浅 → 浅灰，横向扫过
 .block {
-  background: linear-gradient(90deg, #efeff2 25%, #f7f7f9 37%, #efeff2 63%);
+  background: linear-gradient(90deg, #f2f3f5 25%, #f8f9fb 37%, #f2f3f5 63%);
   background-size: 400% 100%;
   animation: shimmer 1.4s ease infinite;
-  border-radius: $radius-sm;
+  border-radius: 12rpx;
 }
 
 @keyframes shimmer {
@@ -17,54 +16,81 @@
   }
 }
 
-// 与首页 .heroSwiper 同高同圆角
-.hero {
-  height: 620rpx;
-  border-radius: $radius-xl;
-  margin-bottom: $spacing-xl;
+.heroCard {
+  background: $color-bg-card;
+  border-radius: 44rpx;
+  padding: 24rpx 24rpx 28rpx;
+  border: 1rpx solid $hero-card-border;
+  box-shadow: $shadow-float-card;
+  margin-bottom: 44rpx;
 }
 
-.title {
-  width: 180rpx;
-  height: 36rpx;
-  margin-bottom: $spacing-md;
+.heroCover {
+  width: 100%;
+  height: 336rpx;
+  border-radius: 28rpx;
 }
 
-// 与 StreamerCard .card 同款外框
-.card {
+.heroFooter {
   display: flex;
   align-items: center;
-  background: $color-bg-card;
-  border-radius: $radius-lg;
-  padding: $spacing-lg;
-  margin-bottom: $spacing-md;
-  box-shadow: $shadow-card;
+  justify-content: space-between;
+  padding: 24rpx 8rpx 4rpx;
+}
+
+.heroLines {
+  flex: 1;
+  margin-right: 24rpx;
+}
+
+.heroTitle {
+  width: 56%;
+  height: 30rpx;
+}
+
+.heroSub {
+  width: 78%;
+  height: 22rpx;
+  margin-top: 12rpx;
+}
+
+.heroBtn {
+  width: 168rpx;
+  height: 68rpx;
+  border-radius: $radius-round;
+  flex-shrink: 0;
+}
+
+.row {
+  display: flex;
+  align-items: center;
+  padding: 26rpx 4rpx;
+  border-top: 1rpx solid $color-divider;
+
+  &:first-child {
+    border-top: none;
+  }
 }
 
 .avatar {
   flex-shrink: 0;
-  width: 96rpx;
-  height: 96rpx;
+  width: 76rpx;
+  height: 76rpx;
   border-radius: 50%;
 }
 
 .lines {
   flex: 1;
-  min-width: 0;
-  margin-left: $spacing-md;
+  margin: 0 24rpx;
 }
 
 .lineName {
   height: 30rpx;
 }
 
-.lineDesc {
-  height: 24rpx;
-  margin-top: $spacing-sm;
-}
-
-.lineMeta {
-  width: 35%;
-  height: 20rpx;
-  margin-top: $spacing-sm;
+.pill {
+  flex-shrink: 0;
+  width: 96rpx;
+  height: 44rpx;
+  border-radius: $radius-round;
 }

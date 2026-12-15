@@ -11,8 +11,8 @@ interface AsyncState<T> {
 /**
  * 单个主播状态的「加载 + 状态机」。
  *
- * 从 useLiveStatus 里抽出，让 hook 只负责编排轮询，
- * 不掺杂 setState / try-catch / 卸载保护这些细节。
+ * 附带请求序号（seqRef）：uniqueId 切换或手动刷新叠加时，
+ * 慢返回的旧响应绝不会覆盖最新一轮的结果。
  */
 export function useStatusLoader(uniqueId: string) {
   const [state, setState] = useState<AsyncState<LiveStatusResult>>({
@@ -22,6 +22,7 @@ export function useStatusLoader(uniqueId: string) {
   });
 
   const aliveRef = useRef(true);
+  const seqRef = useRef(0);
 
   /** 标记组件是否仍然挂载（卸载后不再 setState） */
   const markAlive = useCallback((alive: boolean) => {
@@ -30,6 +31,7 @@ export function useStatusLoader(uniqueId: string) {
 
   const load = useCallback(
     async (force: boolean) => {
+      const seq = ++seqRef.current;
       if (!uniqueId) {
         setState((s) => ({ ...s, loading: false }));
         return;
@@ -39,9 +41,11 @@ export function useStatusLoader(uniqueId: string) {
 
       try {
         const data = await fetchLiveStatus(uniqueId);
-        if (aliveRef.current) setState({ data, loading: false, error: null });
+        if (aliveRef.current && seq === seqRef.current) {
+          setState({ data, loading: false, error: null });
+        }
       } catch (e: any) {
-        if (!aliveRef.current) return;
+        if (!aliveRef.current || seq !== seqRef.current) return;
         const message = e?.message || '获取直播状态失败';
         setState((s) => ({ ...s, loading: false, error: message }));
         console.error('[useStatusLoader] failed:', e);

@@ -15,28 +15,20 @@ interface UsePollingOptions {
   enabled?: boolean;
   /**
    * 每次执行的函数。
-   * silent=true 表示后台轮询（不引起数据飞速亮度/ loading）。
-   *
-   * 注意：task 的「前后切换」会触发重连（如现场 render 会重新传 task），
-   * 但不会触发一个立即执行——除首挂外的手动刷新走 refreshKey。
+   * silent=true 表示后台轮询（不引起 loading 闪烁）。
    */
   task: (silent: boolean) => void | Promise<void>;
-  /** 外部变化时触发一次重取（外部 refreshKey 变化的手动刷新） */
+  /** 外部变化时触发一次重取（手动刷新或关注列表变化） */
   refreshKey?: unknown;
 }
 
 /**
  * 通用轮询：先拉一次，之后按间隔重复，直到清理。
  *
- * 后台感知（健壮性）：App 整体切到后台（home 键/切走微信）时，页面钩子
- * 不会触发——轮询器还在空转烧云函数调用与电量。这里：
- *   - onHide 置暂停位（周期任务静默跳过）
- *   - onShow 自动补拉一轮静默刷新，回到前台数据立即对齐
- *
- * 并发保护（单飞）：setInterval 不保证上一轮已结束。弱网/云函数慢时，
- * 每拍都发新请求会越堆越多（还可能在响应乱序时用旧数据覆盖新数据）。
- * 这里加单飞锁：上一轮未落地就跳过本拍，等其他触发（含 onShow/refreshKey）
- * 在轮空后自然补上。
+ * - 后台感知：onHide 暂停周期轮询，onShow 补拉一轮静默刷新
+ * - 并发保护（单飞 + 尾部合并）：上一轮还在路上时，周期拍跳过；
+ *   但显式 refresh / onShow 若撞上在途请求，记一次 pendingRerun，
+ *   待在途结束后自动补跑一轮（不堆积、也不静默丢失新关注/手动刷新）。
  */
 export function usePolling({
   interval,
@@ -47,41 +39,61 @@ export function usePolling({
   const taskRef = useRef(task);
   taskRef.current = task;
 
-  const pausedRef = useRef(false);
+  const enabledRef = useRef(enabled);
+  enabledRef.current = enabled;
 
-  /** 是否还挂着（卸载后不再发起新的一轮） */
+  const pausedRef = useRef(false);
   const aliveRef = useRef(true);
-  /** 单飞锁：true 表示上一轮还在路上 */
   const inFlightRef = useRef(false);
+  /** 在途期间收到的显式刷新请求：最多合并为 1 次尾部补跑 */
+  const pendingRerunRef = useRef(false);
 
   useEffect(() => {
     aliveRef.current = true;
-    return () => { aliveRef.current = false; };
+    return () => {
+      aliveRef.current = false;
+      pendingRerunRef.current = false;
+    };
   }, []);
 
-  const run = useCallback((silent: boolean) => {
-    if (!aliveRef.current || inFlightRef.current) return;
+  const run = useCallback((silent: boolean, coalesceIfBusy = false) => {
+    if (!aliveRef.current || !enabledRef.current) return;
+    if (inFlightRef.current) {
+      if (coalesceIfBusy) pendingRerunRef.current = true;
+      return;
+    }
     inFlightRef.current = true;
     Promise.resolve()
       .then(() => taskRef.current(silent))
       .catch((e) => {
-        // task 自己可能已处理错误；这里兜住 Promise 拒绝，避免未捕获告警
         console.error('[usePolling] 轮询任务失败:', e);
       })
-      .finally(() => { inFlightRef.current = false; });
+      .finally(() => {
+        inFlightRef.current = false;
+        if (pendingRerunRef.current && aliveRef.current && enabledRef.current) {
+          pendingRerunRef.current = false;
+          run(true, false);
+        }
+      });
   }, []);
 
   // 主循环只在 interval / enabled 变化时重建
+  const prevEnabledRef = useRef(false);
   useEffect(() => {
-    if (!enabled) return;
+    if (!enabled) {
+      prevEnabledRef.current = false;
+      pendingRerunRef.current = false;
+      return;
+    }
 
-    run(false);
+    prevEnabledRef.current = true;
+    run(false, true);
 
     if (interval <= 0) return;
 
     const timer = setInterval(() => {
-      if (pausedRef.current) return; // 后台静默跳过（不积压不重复）
-      run(true);
+      if (pausedRef.current) return;
+      run(true, false);
     }, interval);
 
     return () => clearInterval(timer);
@@ -90,11 +102,13 @@ export function usePolling({
   // 前后台感知：hide 暂停 · show 补拉
   useEffect(() => {
     if (!enabled) return;
-    const onHide = () => { pausedRef.current = true; };
+    const onHide = () => {
+      pausedRef.current = true;
+    };
     const onShow = () => {
-      if (!pausedRef.current) return; // 常规 tab 切换不触发 App 级 show
+      if (!pausedRef.current) return;
       pausedRef.current = false;
-      run(true); // 静默补拉，避免 loading 闪烁
+      run(true, true);
     };
     wx.onAppHide(onHide);
     wx.onAppShow(onShow);
@@ -104,14 +118,12 @@ export function usePolling({
     };
   }, [enabled, run]);
 
-  // 外部要求刷新：只补拉一次（不重置计时器）
-  const firstRefreshRef = useRef(true);
+  // 外部要求刷新：仅在 enabled 已处于激活态且 refreshKey 真实变化时补拉
+  const lastRefreshKeyRef = useRef(refreshKey);
   useEffect(() => {
-    if (firstRefreshRef.current) {
-      firstRefreshRef.current = false;
-      return; // 挂载时主循环已能拉动
-    }
-    if (!enabled) return;
-    run(false);
+    const changed = lastRefreshKeyRef.current !== refreshKey;
+    lastRefreshKeyRef.current = refreshKey;
+    if (!changed || !enabled || !prevEnabledRef.current) return;
+    run(true, true);
   }, [refreshKey, enabled, run]);
 }

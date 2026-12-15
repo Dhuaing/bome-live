@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { clearLiveStatusCache, primeLiveStatus } from '@/services/liveStatusCache';
 import { fetchStatuses } from './fetchStatuses';
 import { mergeStatusSnapshot, type StatusSnapshot } from './statusMapMerge';
@@ -34,6 +34,13 @@ export function useStatusMap(uniqueIdsKey: string): UseStatusMapResult {
 
   // 首轮是否完成：用于忽略挂载瞬间造成的重复请求
   const loadedRef = useRef(false);
+
+  // 全部取关（uniqueIdsKey 归空）时同步清空状态快照，避免重关时沿用旧缓存
+  useEffect(() => {
+    if (uniqueIdsKey !== '') return;
+    setSnapshot({ statuses: {}, lastGoodAt: {} });
+    setLoading(false);
+  }, [uniqueIdsKey]);
 
   const load = useCallback(
     async (silent: boolean) => {

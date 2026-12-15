@@ -18,7 +18,9 @@ export function mergeStreamer(
     status: status?.status || 'offline',
     roomTitle: status?.roomTitle || '',
     viewerCount: status?.viewerCount || 0,
+    likeCount: status?.likeCount || 0,
     liveStartTime: status?.liveStartTime || 0,
+    roomCover: status?.roomCover || '',
     roomUrl: status?.roomUrl || follow.roomUrl,
     category: follow.category || '',
     description: follow.description || `抖音号 ${follow.uniqueId}`

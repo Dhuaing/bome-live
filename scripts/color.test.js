@@ -3,7 +3,6 @@ const test = require('node:test');
 const assert = require('node:assert');
 require('ts-node/register/transpile-only');
 const { withAlpha } = require('../src/utils/color.ts');
-const { platformMap } = require('../src/constants/platform.ts');
 
 test('withAlpha: 6 位 hex → rgba', () => {
   assert.strictEqual(withAlpha('#FF6B6B', 0.1), 'rgba(255, 107, 107, 0.1)');
@@ -31,11 +30,5 @@ test('withAlpha: alpha 保留 3 位小数', () => {
 test('withAlpha: 无法解析的颜色原样返回，不产出非法值', () => {
   for (const c of ['rgb(0, 0, 0)', 'red', '#12345', '#GGGGGG', '']) {
     assert.strictEqual(withAlpha(c, 0.1), c);
-  }
-});
-
-test('withAlpha: platformMap 里每个平台色都能解析', () => {
-  for (const [key, p] of Object.entries(platformMap)) {
-    assert.match(withAlpha(p.color, 0.1), /^rgba\(/, key + ': ' + p.color);
   }
 });

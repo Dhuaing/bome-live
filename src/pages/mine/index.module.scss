@@ -2,229 +2,203 @@
 
 .page {
   min-height: 100vh;
-  // 与首页/订阅页同款顶部品牌晕染，全 App 观感统一
+  box-sizing: border-box;
   background-color: $color-bg-page;
-  background-image: linear-gradient(180deg, $hero-tint 0%, $color-bg-page 520rpx);
-  background-repeat: no-repeat;
-  padding-bottom: $spacing-xl;
+  padding-left: 44rpx;
+  padding-right: 44rpx;
+  padding-bottom: 100rpx;
 }
 
-// 头卡：深炭灰 + 右上角珊瑚柔光（极简方案下少量深色块压住视觉重心）
-.profileCard {
-  position: relative;
-  overflow: hidden;
-  margin: $spacing-lg $spacing-lg 0;
-  padding: $spacing-xl $spacing-lg;
-  border-radius: $radius-xl;
-  background: $gradient-ink;
-  color: $color-text-white;
-  box-shadow: 0 16rpx 40rpx rgba(30, 30, 40, 0.18);
-
-  &::before {
-    content: '';
-    position: absolute;
-    top: -160rpx;
-    right: -120rpx;
-    width: 360rpx;
-    height: 360rpx;
-    border-radius: 50%;
-    background: radial-gradient(circle, rgba(255, 107, 107, 0.35) 0%, transparent 70%);
-    pointer-events: none;
-  }
+.header {
+  padding-top: 12rpx;
+  margin-bottom: 44rpx;
 }
 
-.profileTitle {
-  position: relative;
+.title {
   display: block;
-  font-size: $font-size-xl;
+  font-size: 50rpx;
   font-weight: $font-weight-bold;
+  letter-spacing: -1rpx;
+  line-height: 1.15;
+  color: $color-text-primary;
 }
 
-.profileGreeting {
-  position: relative;
+.greeting {
   display: block;
-  margin: 8rpx 0 $spacing-lg;
-  font-size: $font-size-sm;
-  opacity: 0.8;
+  margin-top: 10rpx;
+  font-size: 24rpx;
+  color: $color-text-secondary;
 }
 
-.stats {
-  position: relative;
+.statsCard {
   display: flex;
-  background: rgba(255, 255, 255, 0.08);
-  border-radius: $radius-lg;
-  padding: $spacing-md 0;
+  padding: 40rpx 16rpx;
+  border-radius: 40rpx;
+  background: $color-bg-surface-soft;
+  border: 1rpx solid $color-border;
+  margin-bottom: 32rpx;
 }
 
 .statItem {
   flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
   text-align: center;
+}
 
-  & + & {
-    border-left: 1rpx solid rgba(255, 255, 255, 0.15);
-  }
+.statMid {
+  border-left: 1rpx solid $color-border;
+  border-right: 1rpx solid $color-border;
 }
 
 .statNum {
-  display: block;
-  font-size: $font-size-xxl;
+  font-size: 48rpx;
   font-weight: $font-weight-bold;
-  color: $color-primary-light;
+  color: $color-text-primary;
+}
+
+.statLive {
+  color: $color-live;
 }
 
 .statLabel {
-  display: block; // Text 默认 inline，margin-top 需要 block 才生效
-  font-size: $font-size-xs;
-  opacity: 0.75;
-  margin-top: 4rpx;
+  margin-top: 8rpx;
+  font-size: 22rpx;
+  color: $color-text-secondary;
 }
-// 云端体检徽标：把「巡检是不是活着」摊在用户看得见的地方
-.healthBar {
+
+.quotaCard {
+  padding: 32rpx 36rpx;
+  border-radius: 36rpx;
+  background: $color-bg-card;
+  border: 1rpx solid $color-border;
+  margin-bottom: 40rpx;
+}
+
+.quotaHead {
   display: flex;
   align-items: center;
-  margin: $spacing-lg $spacing-lg 0;
-  padding: $spacing-md $spacing-lg;
-  background: $color-bg-card;
-  border-radius: $radius-lg;
-  box-shadow: $shadow-card;
+  justify-content: space-between;
+  margin-bottom: 20rpx;
 }
 
-.healthBar.healthPressed {
-  background: $color-bg-hover;
-}
-
-// 巡检状态灯：CSS 圆点，各机型一致；异常/停摆时呼吸提示
-.healthDot {
-  flex-shrink: 0;
-  width: 20rpx;
-  height: 20rpx;
-  border-radius: 50%;
-  margin-right: $spacing-md;
-}
-
-.toneUnknown {
-  background: $color-text-disabled;
-}
-
-.toneOk {
-  background: $color-success;
-  box-shadow: 0 0 0 6rpx rgba(52, 195, 143, 0.15);
-}
-
-.toneWarn {
-  background: $color-warning;
-  animation: breathWarn 1.6s ease-in-out infinite;
-}
-
-.toneBad {
-  background: $color-error;
-  animation: breathBad 1.1s ease-in-out infinite;
-}
-
-@keyframes breathWarn {
-  0%,
-  100% {
-    box-shadow: 0 0 0 0 rgba(245, 166, 35, 0.5);
-  }
-  50% {
-    box-shadow: 0 0 0 10rpx rgba(245, 166, 35, 0);
-  }
-}
-
-@keyframes breathBad {
-  0%,
-  100% {
-    box-shadow: 0 0 0 0 rgba(240, 72, 72, 0.55);
-  }
-  50% {
-    box-shadow: 0 0 0 10rpx rgba(240, 72, 72, 0);
-  }
-}
-
-.healthTextWrap {
-  flex: 1;
-  min-width: 0;
-}
-
-.healthText {
-  display: block;
-  font-size: $font-size-sm;
+.quotaTitle {
+  font-size: 26rpx;
+  font-weight: $font-weight-semibold;
   color: $color-text-primary;
 }
 
-.healthDetail {
-  display: block;
-  margin-top: 2rpx;
-  font-size: $font-size-xs;
-  color: $color-text-tertiary;
-}
-
-.menuList {  margin: $spacing-lg;
-  background: $color-bg-card;
-  border-radius: $radius-lg;
-  overflow: hidden;
-  box-shadow: $shadow-card;
-}
-
-.menuItem {
-  display: flex;
-  align-items: center;
-  padding: $spacing-lg;
-  border-bottom: 1rpx solid $color-divider;
-
-  &:last-child {
-    border-bottom: none;
-  }
-}
-
-// 按压态：H5 用 :active，小程序用 hover-class="pressed"（WXSS 不支持 :active）
-.menuItem:active,
-.menuItem.pressed {
-  background: $color-bg-hover;
-}
-
-.menuIcon {
-  font-size: 40rpx;
-  margin-right: $spacing-md;
-  width: 48rpx;
-  text-align: center;
-}
-
-.menuText {
-  flex: 1;
-  font-size: $font-size-md;
+.earnBtn {
+  height: 56rpx;
+  padding: 0 24rpx;
+  border-radius: $radius-round;
+  background: $color-bg-surface;
   color: $color-text-primary;
-}
-
-.about {
-  text-align: center;
-  padding: $spacing-xl 0;
-  font-size: $font-size-xs;
-  color: $color-text-tertiary;
-}
-
-// 图标容器：居中摆放 Icon
-.menuIcon {
+  font-size: 24rpx;
+  font-weight: $font-weight-semibold;
   display: flex;
   align-items: center;
   justify-content: center;
 }
 
-// 菜单图标：浅色底小方块（覆盖前面的 menuIcon 尺寸）
-.menuIcon {
-  width: 60rpx;
-  height: 60rpx;
-  border-radius: 18rpx;
+.quotaTrack {
+  height: 10rpx;
+  border-radius: $radius-round;
+  background: #e6e8ec;
+  overflow: hidden;
 }
 
-.tileBrand {
-  background: rgba(255, 107, 107, 0.1);
+.quotaFill {
+  height: 100%;
+  border-radius: $radius-round;
+  background: $color-primary;
+  transition: width $transition-base;
 }
 
-.tileOk {
-  background: rgba(52, 195, 143, 0.12);
+.menuList {
+  display: flex;
+  flex-direction: column;
 }
 
-.tileMuted {
-  background: $color-bg-hover;
+.menuRow {
+  display: flex;
+  align-items: center;
+  padding: 32rpx 4rpx;
+  border-bottom: 1rpx solid $color-divider;
+}
+
+.menuRowLast {
+  border-bottom: none;
+}
+
+.rowPressed {
+  opacity: 0.65;
+}
+
+.healthDot {
+  width: 16rpx;
+  height: 16rpx;
+  border-radius: 50%;
+  margin-right: 18rpx;
+  flex-shrink: 0;
+}
+
+.tone_unknown {
+  background: $color-text-disabled;
+}
+
+.tone_ok {
+  background: $color-success;
+  box-shadow: 0 0 0 8rpx rgba(16, 185, 129, 0.14);
+}
+
+.tone_warn {
+  background: $color-warning;
+  box-shadow: 0 0 0 8rpx rgba(245, 158, 11, 0.16);
+}
+
+.tone_bad {
+  background: $color-error;
+  box-shadow: 0 0 0 8rpx rgba(229, 57, 53, 0.18);
+}
+
+.menuTitle {
+  flex: 1;
+  font-size: 30rpx;
+  font-weight: $font-weight-medium;
+  color: $color-text-primary;
+}
+
+.menuValue {
+  margin-right: 10rpx;
+  font-size: 24rpx;
+  color: $color-text-secondary;
+}
+
+.val_ok {
+  color: $color-success;
+  font-weight: $font-weight-medium;
+}
+
+.val_warn {
+  color: $color-warning;
+}
+
+.val_bad {
+  color: $color-error;
+}
+
+.menuVersion {
+  margin-right: 10rpx;
+  font-size: 24rpx;
+  color: $color-text-tertiary;
+}
+
+.pressed {
+  opacity: 0.72;
+}
+
+.disabled {
+  opacity: 0.55;
 }

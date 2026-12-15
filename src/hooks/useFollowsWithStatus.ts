@@ -34,7 +34,13 @@ export function useFollowsWithStatus(interval = 60000): UseFollowsWithStatusResu
   const { statuses, loading: statusLoading, load, setOne, requestRefresh, refreshKey } =
     useStatusMap(uniqueIdsKey);
 
-  usePolling({ interval, task: load, refreshKey });
+  // follows 未就绪时不空跑；就绪或关注集合变化时立刻拉取真实开播状态
+  usePolling({
+    interval,
+    enabled: uniqueIdsKey !== '',
+    task: load,
+    refreshKey: `${uniqueIdsKey}#${refreshKey}`
+  });
 
   const list = useMemo(() => mergeStreamerList(follows, statuses), [follows, statuses]);
 
@@ -43,6 +49,6 @@ export function useFollowsWithStatus(interval = 60000): UseFollowsWithStatusResu
     statuses,
     setStatus: setOne,
     refresh: requestRefresh,
-    loading: followsLoading || statusLoading
+    loading: followsLoading || (uniqueIdsKey !== '' && statusLoading)
   };
 }

@@ -2,208 +2,65 @@
 
 .page {
   min-height: 100vh;
-  // 与首页同款顶部品牌晕染，全 App 观感统一
+  box-sizing: border-box;
   background-color: $color-bg-page;
-  background-image: linear-gradient(180deg, $hero-tint 0%, $color-bg-page 520rpx);
-  background-repeat: no-repeat;
-  padding-bottom: $spacing-xl;
+  padding-left: 44rpx;
+  padding-right: 44rpx;
+  padding-bottom: 100rpx;
 }
 
-.notifyBar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  background: $color-bg-card;
-  margin: $spacing-lg;
-  padding: $spacing-lg;
-  border-radius: $radius-lg;
-  box-shadow: $shadow-card;
+.header {
+  padding-top: 12rpx;
+  margin-bottom: 36rpx;
 }
 
-.notifyInfo {
-  flex: 1;
-  min-width: 0; // 允许收缩，长副标题不挤压「开启」按钮
-  margin-right: $spacing-md;
-  display: flex;
-  align-items: center;
-}
-
-.notifyIcon {
-  flex-shrink: 0;
-  width: 48rpx;
-  height: 48rpx;
-  margin-right: $spacing-sm;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
-
-.notifyText {
-  display: block; // Text 默认 inline，否则与 notifySub 挤在一行
-  font-size: $font-size-md;
+.title {
+  display: block;
+  font-size: 50rpx;
+  font-weight: $font-weight-bold;
+  letter-spacing: -1rpx;
+  line-height: 1.15;
   color: $color-text-primary;
-  font-weight: $font-weight-medium;
 }
 
-.notifySub {
+.subtitle {
   display: block;
-  font-size: $font-size-xs;
-  color: $color-text-tertiary;
-  margin-top: 4rpx;
-}
-
-.notifyAction {
-  flex-shrink: 0;
-  height: $button-height-sm;
-  padding: 0 $spacing-lg;
-  border-radius: $radius-button;
-  background: $gradient-primary;
-  color: $color-text-white;
-  font-size: $font-size-sm;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
-
-// 按压态：H5 用 :active，小程序用 hover-class="pressed"
-.notifyAction:active,
-.notifyAction.pressed {
-  opacity: 0.85;
-}
-
-.notifyActionDisabled {
-  opacity: 0.6;
-}
-
-// 额度账本：标题 + 进度条 + 说明（满格 = QUOTA_BAR_CAP 条，只是视觉刻度）
-.quotaCard {
-  background: $color-bg-card;
-  margin: 0 $spacing-lg $spacing-lg; // 不用负边距：避免与 notifyBar 外边距合并后挤在一起
-  padding: $spacing-md $spacing-lg;
-  border-radius: $radius-lg;
-  box-shadow: $shadow-card;
-}
-
-.quotaHead {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  margin-bottom: $spacing-sm;
-}
-
-.quotaLabel {
-  font-size: $font-size-sm;
+  margin-top: 10rpx;
+  font-size: 24rpx;
   color: $color-text-secondary;
-}
-
-.quotaNum {
-  font-size: $font-size-sm;
-  color: $color-primary;
-  font-weight: $font-weight-semibold;
-}
-
-.quotaTrack {
-  height: 12rpx;
-  border-radius: $radius-round;
-  background: $color-bg-hover;
-  overflow: hidden;
-}
-
-.quotaFill {
-  height: 100%;
-  border-radius: $radius-round;
-  background: $gradient-primary;
-  transition: width $transition-base;
-}
-
-.quotaHint {
-  display: block;
-  margin-top: $spacing-xs;
-  font-size: $font-size-xs;
-  color: $color-text-tertiary;
 }
 
 .addBar {
   display: flex;
   align-items: center;
-  background: $color-bg-card;
-  margin: 0 $spacing-lg $spacing-md;
-  padding: $spacing-sm;
-  padding-left: $spacing-lg;
-  border-radius: $radius-lg;
-  box-shadow: $shadow-card;
-  // 透明描边占位，聚焦时换色，不改尺寸不跳
-  border: 2rpx solid transparent;
-  transition: border-color $transition-fast, box-shadow $transition-fast;
+  height: 92rpx;
+  padding: 8rpx 8rpx 8rpx 28rpx;
+  border-radius: 30rpx;
+  border: 2rpx solid $color-border;
+  background: $color-bg-page;
+  box-sizing: border-box;
+  margin-bottom: 24rpx;
+  transition: border-color $transition-fast;
+}
+
+.addBarFocused {
+  border-color: $color-primary;
 }
 
 .addInput {
   flex: 1;
   width: 0;
-  min-width: 0; // 小程序 input 有固有宽度，不加会把清除/添加按钮挤出去
-  height: $button-height-md;
-  font-size: $font-size-md;
+  min-width: 0;
+  height: 100%;
+  font-size: 28rpx;
   color: $color-text-primary;
 }
 
-.addBtn {
-  flex-shrink: 0;
-  height: $button-height-md;
-  padding: 0 $spacing-lg;
-  margin-left: $spacing-sm;
-  border-radius: $radius-button;
-  background: $gradient-primary;
-  color: $color-text-white;
-  font-size: $font-size-md;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
-
-// 按压态：H5 用 :active，小程序用 hover-class="pressed"
-.addBtn:active,
-.addBtn.pressed {
-  opacity: 0.85;
-}
-
-.addBtnDisabled {
-  opacity: 0.6;
-}
-
-.sectionTitle {
-  padding: $spacing-md $spacing-lg;
-  font-size: $font-size-md;
-  color: $color-text-secondary;
-  font-weight: $font-weight-medium;
-}
-
-.list {
-  padding: 0 $spacing-lg;
-}
-
-.liveTag {
-  display: inline-flex;
-  align-items: center;
-  background: rgba(255, 107, 107, 0.1);
-  color: $color-primary;
-  font-size: $font-size-xs;
-  padding: 4rpx 14rpx;
-  border-radius: $radius-round;
-  margin-left: $spacing-sm;
-}
-
-// 输入框聚焦态：珊瑚色描边 + 外发光
-.addBarFocused {
-  border-color: $color-primary;
-  box-shadow: 0 0 0 6rpx rgba(255, 107, 107, 0.12), $shadow-card;
-}
-
-// 清除按钮：有输入时才出现
 .clearBtn {
   flex-shrink: 0;
   width: 36rpx;
   height: 36rpx;
-  margin-left: $spacing-sm;
+  margin-left: 12rpx;
   border-radius: 50%;
   background: $color-text-disabled;
   display: flex;
@@ -211,6 +68,187 @@
   justify-content: center;
 }
 
-.clearBtn.pressed {
-  opacity: 0.6;
+.addBtn {
+  flex-shrink: 0;
+  height: 76rpx;
+  padding: 0 36rpx;
+  margin-left: 14rpx;
+  border-radius: $radius-round;
+  background: $color-primary;
+  color: $color-text-white;
+  font-size: 26rpx;
+  font-weight: $font-weight-semibold;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.quotaStrip {
+  background: $color-bg-surface;
+  border-radius: 34rpx;
+  padding: 28rpx 32rpx;
+  margin-bottom: 40rpx;
+}
+
+.quotaHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 20rpx;
+}
+
+.quotaTextWrap {
+  flex: 1;
+  min-width: 0;
+  margin-right: 20rpx;
+}
+
+.quotaTitle {
+  display: block;
+  font-size: 28rpx;
+  font-weight: $font-weight-semibold;
+  color: $color-text-primary;
+}
+
+.quotaHint {
+  display: block;
+  margin-top: 4rpx;
+  font-size: 22rpx;
+  color: $color-text-secondary;
+  @include text-ellipsis;
+}
+
+.earnBtn {
+  flex-shrink: 0;
+  height: 60rpx;
+  padding: 0 24rpx;
+  border-radius: $radius-round;
+  background: $color-bg-card;
+  border: 1rpx solid $color-border;
+  color: $color-text-primary;
+  font-size: 24rpx;
+  font-weight: $font-weight-semibold;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.quotaTrack {
+  height: 10rpx;
+  border-radius: $radius-round;
+  background: #e4e6ec;
+  overflow: hidden;
+}
+
+.quotaFill {
+  height: 100%;
+  border-radius: $radius-round;
+  background: $color-primary;
+  transition: width $transition-base;
+}
+
+.list {
+  display: flex;
+  flex-direction: column;
+}
+
+.row {
+  display: flex;
+  align-items: center;
+  padding: 26rpx 4rpx;
+}
+
+.rowBorder {
+  border-top: 1rpx solid $color-divider;
+}
+
+.rowPressed {
+  opacity: 0.65;
+}
+
+.avatarWrap {
+  position: relative;
+  width: 80rpx;
+  height: 80rpx;
+  flex-shrink: 0;
+}
+
+.avatar {
+  width: 80rpx;
+  height: 80rpx;
+  border-radius: 50%;
+  background: $color-bg-surface;
+}
+
+.avatarFallback {
+  width: 80rpx;
+  height: 80rpx;
+  border-radius: 50%;
+  background: $color-bg-surface;
+  color: $color-text-secondary;
+  font-size: 28rpx;
+  font-weight: $font-weight-semibold;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.avatarLiveDot {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  width: 20rpx;
+  height: 20rpx;
+  border-radius: 50%;
+  background: $color-live;
+  border: 4rpx solid $color-bg-page;
+}
+
+.rowInfo {
+  flex: 1;
+  min-width: 0;
+  margin: 0 24rpx;
+}
+
+.rowName {
+  display: block;
+  font-size: 30rpx;
+  font-weight: $font-weight-semibold;
+  color: $color-text-primary;
+  @include text-ellipsis;
+}
+
+.rowSub {
+  display: block;
+  margin-top: 4rpx;
+  font-size: 24rpx;
+  color: $color-text-secondary;
+  @include text-ellipsis;
+}
+
+.rowSubLive {
+  color: $color-live;
+  font-weight: $font-weight-medium;
+}
+
+.followBtn {
+  flex-shrink: 0;
+  height: 58rpx;
+  padding: 0 24rpx;
+  border-radius: $radius-round;
+  background: $color-bg-surface;
+  color: $color-text-secondary;
+  font-size: 24rpx;
+  font-weight: $font-weight-medium;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.pressed {
+  opacity: 0.72;
+}
+
+.disabled {
+  opacity: 0.55;
 }

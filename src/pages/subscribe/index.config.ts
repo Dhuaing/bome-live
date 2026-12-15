@@ -1,3 +1,5 @@
 export default definePageConfig({
-  navigationBarTitleText: '我的订阅'
+  navigationStyle: 'custom',
+  navigationBarTitleText: '订阅',
+  backgroundColor: '#FFFFFF'
 });

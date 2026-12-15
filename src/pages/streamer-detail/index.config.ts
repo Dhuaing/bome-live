@@ -1,3 +1,5 @@
 export default definePageConfig({
-  navigationBarTitleText: '主播详情'
+  navigationStyle: 'custom',
+  navigationBarTitleText: '主播详情',
+  backgroundColor: '#FFFFFF'
 });

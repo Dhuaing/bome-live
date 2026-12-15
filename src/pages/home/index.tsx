@@ -1,43 +1,109 @@
-import React from 'react';
-import { View, Text, Image, Button, Swiper, SwiperItem } from '@tarojs/components';
+import React, { useEffect, useRef, useState } from 'react';
+import { View, Text, Image, Input } from '@tarojs/components';
 import Taro, { useDidShow, usePullDownRefresh, useShareAppMessage, useShareTimeline } from '@tarojs/taro';
-import { platformMap } from '@/constants/platform';
-import { withAlpha } from '@/utils/color';
+import classnames from 'classnames';
 import type { Streamer } from '@/types/streamer';
-import { formatCount, formatDuration } from '@/utils/time';
+import { formatCount } from '@/utils/time';
+import { getNavBarMetrics } from '@/utils/navBar';
+import { normalizeUniqueId, isValidUniqueId, resolveRoomUrl } from '@/utils/followRecord';
+import { describeQuota, quotaProgress } from '@/utils/quota';
+import { SUBS_TEMPLATE_ID } from '@/constants/notify';
 import { useStreamerStore } from '@/store/streamer';
 import { useFollowsWithStatus } from '@/hooks/useFollowsWithStatus';
+import { getStreamerStatus } from '@/services/streamer';
 import { requestLiveNotifyPermission } from '@/services/subscribeNotify';
-import StreamerCard from '@/components/StreamerCard';
-import EmptyState from '@/components/EmptyState';
+import { getQuota, type QuotaInfo } from '@/services/notifyQuota';
+import { fetchHealth, type HealthSummary } from '@/services/health';
 import Icon from '@/components/Icon';
 import Skeleton from '@/components/Skeleton';
 import styles from './index.module.scss';
 
 const SHARE_DEFAULT = '开播喊我——主播开播提醒，不错过每一场直播';
 
+function healthBadge(health: HealthSummary | null | undefined) {
+  if (health === undefined) return { tone: 'unknown', label: '云端连接中' };
+  if (health === null) return { tone: 'unknown', label: '云端暂不可达' };
+  if (health.level === 'ok') return { tone: 'ok', label: '云端正常' };
+  if (health.level === 'warn') return { tone: 'warn', label: '巡检有异常' };
+  return { tone: 'bad', label: '巡检已停摆' };
+}
+
 const HomePage: React.FC = () => {
   const { isFollowed, toggleFollow } = useStreamerStore();
-  // 关注列表 + 实时状态，与订阅页同一套真实数据
-  const { list, refresh, loading } = useFollowsWithStatus();
+  const { list, refresh, setStatus, loading } = useFollowsWithStatus();
+  const nav = getNavBarMetrics();
+  const canNotify = SUBS_TEMPLATE_ID !== '';
 
-  // 信息架构：轮播只放在播主播；列表按「直播中 / 未开播」分组
+  const [health, setHealth] = useState<HealthSummary | null | undefined>(undefined);
+  const [quota, setQuota] = useState<QuotaInfo | null>(null);
+  const [sheetOpen, setSheetOpen] = useState(false);
+  const [input, setInput] = useState('');
+  const [adding, setAdding] = useState(false);
+  const [notifyBusy, setNotifyBusy] = useState(false);
+  const [failedImgs, setFailedImgs] = useState<Record<string, boolean>>({});
+  const aliveRef = useRef(true);
+  const quotaSeq = useRef(0);
+  const healthSeq = useRef(0);
+  const addingRef = useRef(false);
+  const notifyBusyRef = useRef(false);
+
+  useEffect(() => {
+    aliveRef.current = true;
+    return () => {
+      aliveRef.current = false;
+    };
+  }, []);
+
+  const markImgFailed = (url?: string) => {
+    if (!url) return;
+    setFailedImgs((prev) => (prev[url] ? prev : { ...prev, [url]: true }));
+  };
+
   const living = list.filter((s) => s.status === 'living');
   const offline = list.filter((s) => s.status !== 'living');
   const multiLive = living.length > 1;
-  // 在播集合变化时用 key 重建 Swiper：回到第一屏，避免 current 指向已下播的人
-  const livingKey = living.map((s) => s.uniqueId).join(',');
+  const healthInfo = healthBadge(health);
+  const quotaView = describeQuota(quota);
+  const quotaDisplay = quota && Number.isFinite(quota.quota) && quota.quota > 0 ? Math.floor(quota.quota) : 0;
+
+  const refreshHealth = async () => {
+    const seq = ++healthSeq.current;
+    try {
+      const h = await fetchHealth();
+      if (aliveRef.current && seq === healthSeq.current) setHealth(h);
+    } catch {
+      if (aliveRef.current && seq === healthSeq.current) setHealth(null);
+    }
+  };
+
+  const refreshQuota = async () => {
+    const seq = ++quotaSeq.current;
+    try {
+      const q = await getQuota();
+      if (aliveRef.current && seq === quotaSeq.current) setQuota(q);
+    } catch {
+      // ignore transient quota read errors
+    }
+  };
 
   usePullDownRefresh(() => {
     refresh();
-    Taro.stopPullDownRefresh();
+    const tasks: Promise<unknown>[] = [refreshHealth()];
+    if (canNotify) tasks.push(refreshQuota());
+    Promise.race([
+      Promise.allSettled(tasks),
+      new Promise<void>((resolve) => setTimeout(resolve, 4000))
+    ]).finally(() => {
+      Taro.stopPullDownRefresh();
+    });
   });
 
   useDidShow(() => {
     refresh();
+    refreshHealth();
+    if (canNotify) refreshQuota();
   });
 
-  // 转发/朋友圈：在播时带上主播名，更有点击欲
   useShareAppMessage(() => ({
     title: living[0] ? `${living[0].name} 正在直播 · 开播喊我` : SHARE_DEFAULT,
     path: '/pages/home/index'
@@ -47,197 +113,320 @@ const HomePage: React.FC = () => {
     path: '/pages/home/index'
   }));
 
-  /** 在播且有链接 → 复制直播间链接；否则兜底申请开播提醒（攒一条额度） */
-  const handleEnterRoom = (s: Streamer) => {
-    if (s.status === 'living' && s.roomUrl) {
+  const handleEnterRoom = (e: any, s: Streamer) => {
+    if (e && typeof e.stopPropagation === 'function') e.stopPropagation();
+    const roomUrl = resolveRoomUrl(s.roomUrl, s.uniqueId || s.id);
+    if (roomUrl) {
       Taro.setClipboardData({
-        data: s.roomUrl,
+        data: roomUrl,
         success: () => Taro.showToast({ title: '直播间链接已复制', icon: 'success' })
       });
       return;
     }
-    requestLiveNotifyPermission();
+    Taro.showToast({ title: '暂未获取到直播间地址', icon: 'none' });
   };
 
   const handleViewDetail = (s: Streamer) => {
-    Taro.navigateTo({ url: `/pages/streamer-detail/index?id=${s.uniqueId}` });
+    const id = encodeURIComponent(s.uniqueId || s.id);
+    Taro.navigateTo({ url: `/pages/streamer-detail/index?id=${id}` });
   };
 
-  const goSubscribe = () => {
-    Taro.switchTab({ url: '/pages/subscribe/index' });
+  const handleHealthTap = () => {
+    if (!health) {
+      Taro.showToast({ title: health === null ? '云端暂不可达' : '读取中，请稍候', icon: 'none' });
+      return;
+    }
+    const min = (v: number | null) => (v == null ? '无数据' : `${v} 分钟前`);
+    Taro.showModal({
+      title: '云端巡检状态',
+      content: [
+        `巡检心跳：${min(health.heartbeatAgeMin)}`,
+        `守护者自检：${min(health.guardianAgeMin)}`,
+        `连续失败：${health.failStreak} 轮`,
+        `待处理事故：${health.incidentsOpen} 条`,
+        health.reasons.length ? `异常：${health.reasons.join('；')}` : '状态正常，放心等待开播提醒'
+      ].join('\n'),
+      showCancel: false
+    });
   };
 
-  // 加载中：骨架屏占位，不能先渲染空态，否则首屏会闪一下「还没有关注的主播」
-  if (loading && list.length === 0) {
-    return (
-      <View className={styles.page}>
-        <View className={styles.skeletonWrap}>
-          <Skeleton variant="home" />
+  const handleEarnQuota = async () => {
+    if (notifyBusyRef.current || notifyBusy) return;
+    notifyBusyRef.current = true;
+    setNotifyBusy(true);
+    try {
+      const result = await requestLiveNotifyPermission();
+      if (result === 'accepted') await refreshQuota();
+    } finally {
+      notifyBusyRef.current = false;
+      if (aliveRef.current) setNotifyBusy(false);
+    }
+  };
+
+  const handleAdd = async () => {
+    if (addingRef.current || adding) return;
+    const uniqueId = normalizeUniqueId(input);
+    if (!isValidUniqueId(uniqueId)) {
+      Taro.showToast({ title: '请输入抖音号或直播间链接', icon: 'none' });
+      return;
+    }
+    if (isFollowed(uniqueId)) {
+      Taro.showToast({ title: '已经关注过了', icon: 'none' });
+      return;
+    }
+    addingRef.current = true;
+    setAdding(true);
+    try {
+      const info = await getStreamerStatus({ uniqueId });
+      const ok = await toggleFollow({
+        uniqueId,
+        name: info.nickname || uniqueId,
+        avatar: info.avatar,
+        roomUrl: info.roomUrl
+      });
+      if (!ok) return;
+      setStatus(uniqueId, info);
+      if (aliveRef.current) {
+        setInput('');
+        setSheetOpen(false);
+      }
+      Taro.showToast({ title: '关注成功', icon: 'success' });
+    } catch (e: any) {
+      Taro.showToast({ title: e?.message || '添加失败，请检查抖音号', icon: 'none' });
+    } finally {
+      addingRef.current = false;
+      if (aliveRef.current) setAdding(false);
+    }
+  };
+
+  const renderHeader = () => (
+    <View className={styles.header}>
+      <View className={styles.headerLeft}>
+        <Text className={styles.brandTitle}>开播喊我</Text>
+        <View className={styles.healthPill} hoverClass={styles.pressed} hoverStayTime={80} onClick={handleHealthTap}>
+          <View className={classnames(styles.healthDot, styles[`tone_${healthInfo.tone}`])} />
+          <Text className={styles.healthText}>{healthInfo.label}</Text>
         </View>
       </View>
-    );
-  }
-
-  if (list.length === 0) {
-    return (
-      <View className={styles.page}>
-        <View className={styles.section}>
-          <EmptyState text="还没有关注的主播，去订阅页输入抖音号添加" icon="video" />
+      {canNotify && (
+        <View
+          className={styles.quotaPill}
+          hoverClass={styles.pressed}
+          hoverStayTime={80}
+          onClick={() => setSheetOpen(true)}
+        >
+          <Icon name="bell" size={26} color="#666B76" />
+          <Text className={styles.quotaPillNum}>{quota ? quotaDisplay : '—'}</Text>
         </View>
-      </View>
-    );
-  }
-
-  const renderCards = (arr: Streamer[]) =>
-    arr.map((s) => (
-      <StreamerCard
-        key={s.uniqueId}
-        streamer={s}
-        isFollowed={isFollowed(s.uniqueId)}
-        onFollow={toggleFollow}
-        showFollow={false}
-      />
-    ));
-
-  /** 分组标题：「管理订阅 ›」只挂在第一个可见分组上 */
-  const renderGroupHeader = (title: string, count: number, muted: boolean, showMore: boolean) => (
-    <View className={styles.sectionHeader}>
-      <View className={styles.titleRow}>
-        <Text className={styles.sectionTitle}>{title}</Text>
-        <Text className={`${styles.groupCount} ${muted ? styles.groupCountMuted : ''}`}>{count} 位</Text>
-      </View>
-      {showMore && (
-        <Text className={styles.sectionMore} onClick={goSubscribe}>
-          管理订阅 ›
-        </Text>
       )}
     </View>
   );
 
   return (
-    <View className={styles.page}>
-      <View className={styles.heroSection}>
-        {living.length > 0 ? (
-          <Swiper
-            key={livingKey}
-            className={styles.heroSwiper}
-            autoplay={multiLive}
-            circular={multiLive}
-            interval={4500}
-            duration={450}
-            indicatorDots={multiLive}
-            indicatorColor="rgba(30, 30, 40, 0.15)"
-            indicatorActiveColor="#FF6B6B"
+    <View className={styles.page} style={{ paddingTop: `${nav.safeTop}px` }}>
+      {renderHeader()}
+
+      {loading && list.length === 0 ? (
+        <View className={styles.skeletonWrap}>
+          <Skeleton variant="home" count={3} />
+        </View>
+      ) : list.length === 0 ? (
+        <View className={styles.emptyCard}>
+          <View className={styles.emptyIconWrap}>
+            <Icon name="bell" size={40} color="#141518" />
+          </View>
+          <Text className={styles.emptyTitle}>添加你常追的抖音主播</Text>
+          <Text className={styles.emptySub}>输入抖音号或粘贴直播间链接，云端每分钟替你守候</Text>
+          <View
+            className={styles.primaryPillBtn}
+            hoverClass={styles.pressed}
+            hoverStayTime={80}
+            onClick={() => setSheetOpen(true)}
           >
-            {living.map((s) => {
-              const platform = platformMap[s.platform];
-              const platformLabel = s.category ? `${platform.name} · ${s.category}` : platform.name;
-              return (
-                <SwiperItem key={s.uniqueId}>
-                  <View className={`${styles.heroCard} ${styles.heroLiving}`}>
-                    <View className={styles.heroHeader}>
-                      <Image
-                        className={styles.heroAvatar}
-                        src={s.avatar}
-                        mode="aspectFill"
-                        onError={() => console.error('[Home] hero avatar load failed:', s.uniqueId)}
-                      />
-                      <View className={styles.heroInfo}>
-                        <Text className={styles.heroName}>{s.name}</Text>
-                        <Text
-                          className={styles.heroPlatform}
-                          style={{ background: withAlpha(platform.color, 0.08), color: platform.color }}
-                        >
-                          {platformLabel}
-                        </Text>
-                      </View>
-                    </View>
-
-                    <View className={styles.heroStatus}>
-                      <View className={styles.statusLiving}>
-                        <View className={styles.liveDot} />
-                        <Text>正在直播</Text>
-                      </View>
-                    </View>
-
-                    <View className={styles.heroRoom}>
-                      <Text className={styles.roomTitle}>{s.roomTitle}</Text>
-                      <View className={styles.roomMeta}>
-                        <View className={styles.roomMetaItem}>
-                          <Icon name="eye" size={24} className={styles.metaIcon} />
-                          <Text>{formatCount(s.viewerCount || 0)} 在线</Text>
+            <Text>添加第一位主播</Text>
+          </View>
+        </View>
+      ) : (
+        <View className={styles.content}>
+          {/* 在播区：纯净悬浮白卡 + 真实直播间封面 */}
+          {living.length > 0 ? (
+            <View className={styles.liveList}>
+              {living.map((s) => {
+                const key = s.uniqueId || s.id;
+                const coverUrl = s.roomCover || '';
+                const hasCover = !!coverUrl && !failedImgs[coverUrl];
+                const hasFallbackAvatar = !!s.avatar && !failedImgs[s.avatar];
+                return (
+                  <View
+                    key={key}
+                    className={styles.liveCard}
+                    hoverClass={styles.cardPressed}
+                    hoverStayTime={80}
+                    onClick={() => handleViewDetail(s)}
+                  >
+                    <View className={classnames(styles.coverWrap, multiLive && styles.coverWrapCompact)}>
+                      {hasCover ? (
+                        <Image
+                          className={styles.coverImg}
+                          src={coverUrl}
+                          mode="aspectFill"
+                          onError={() => markImgFailed(coverUrl)}
+                        />
+                      ) : (
+                        <View className={styles.coverFallback}>
+                          {hasFallbackAvatar ? (
+                            <Image
+                              className={styles.coverFallbackAvatar}
+                              src={s.avatar as string}
+                              mode="aspectFill"
+                              onError={() => markImgFailed(s.avatar)}
+                            />
+                          ) : null}
+                          <Text className={styles.coverFallbackTitle}>{s.roomTitle || s.name}</Text>
                         </View>
-                        <View className={styles.roomMetaItem}>
-                          <Icon name="clock" size={24} className={styles.metaIcon} />
-                          <Text>已播 {formatDuration(s.liveStartTime || 0)}</Text>
-                        </View>
-                      </View>
+                      )}
                     </View>
 
-                    <View className={styles.heroActions}>
-                      <Button
-                        className={styles.primaryBtn}
+                    <View className={styles.liveFooter}>
+                      <View className={styles.liveInfo}>
+                        <View className={styles.liveTitleRow}>
+                          <Text className={styles.liveName}>{s.name}</Text>
+                          <View className={styles.liveDot} />
+                          <Text className={styles.liveMeta}>
+                            正在直播 · {formatCount(s.viewerCount || 0)}
+                          </Text>
+                        </View>
+                        <Text className={styles.liveRoomTitle}>{s.roomTitle || '正在直播中'}</Text>
+                      </View>
+                      <View
+                        className={styles.enterBtn}
                         hoverClass={styles.pressed}
                         hoverStayTime={80}
-                        onClick={() => handleEnterRoom(s)}
+                        onClick={(e) => handleEnterRoom(e, s)}
                       >
-                        进入直播间
-                      </Button>
-                      <Button
-                        className={styles.secondaryBtn}
-                        hoverClass={styles.pressed}
-                        hoverStayTime={80}
-                        onClick={() => handleViewDetail(s)}
-                      >
-                        详情
-                      </Button>
+                        <Text>进入直播间</Text>
+                      </View>
                     </View>
                   </View>
-                </SwiperItem>
-              );
-            })}
-          </Swiper>
-        ) : (
-          // 没人在播：一张汇总卡，不再把离线主播塞进轮播（离线大卡下半截空白的问题随之消失）
-          <View className={`${styles.heroCard} ${styles.heroSummary}`}>
-            <View className={styles.summaryIcon}>
-              <Icon name="bell" size={44} color="#FF6B6B" />
+                );
+              })}
             </View>
-            <Text className={styles.summaryTitle}>暂时没有主播在直播</Text>
-            <Text className={styles.summarySub}>已订阅 {list.length} 位主播，开播时会通过微信提醒你</Text>
-            <View className={styles.heroActions}>
-              <Button
-                className={styles.primaryBtn}
-                hoverClass={styles.pressed}
-                hoverStayTime={80}
-                onClick={() => requestLiveNotifyPermission()}
-              >
-                开播提醒我
-              </Button>
-              <Button
-                className={styles.secondaryBtn}
-                hoverClass={styles.pressed}
-                hoverStayTime={80}
-                onClick={goSubscribe}
-              >
-                管理订阅
-              </Button>
+          ) : (
+            <View className={styles.idleCard}>
+              <View className={styles.idleIconWrap}>
+                <Icon name="bell" size={38} color="#141518" />
+              </View>
+              <Text className={styles.idleTitle}>此刻安静守候中</Text>
+              <Text className={styles.idleSub}>
+                已守护 {list.length} 位主播，任一开播将自动推送微信
+              </Text>
+              {canNotify && (
+                <View
+                  className={styles.primaryPillBtn}
+                  hoverClass={styles.pressed}
+                  hoverStayTime={80}
+                  onClick={handleEarnQuota}
+                >
+                  <Text>{notifyBusy ? '授权中…' : '+1 储备开播提醒'}</Text>
+                </View>
+              )}
             </View>
-          </View>
-        )}
-      </View>
+          )}
 
-      {living.length > 0 && (
-        <View className={styles.section}>
-          {renderGroupHeader('直播中', living.length, false, true)}
-          {renderCards(living)}
+          {/* 未开播区：Things 3 极简清单行，直接呼吸在纯白画布上 */}
+          {offline.length > 0 && (
+            <View className={styles.offlineList}>
+              {offline.map((s, idx) => (
+                <View
+                  key={s.uniqueId || s.id}
+                  className={classnames(styles.offlineRow, idx > 0 && styles.offlineRowBorder)}
+                  hoverClass={styles.rowPressed}
+                  hoverStayTime={80}
+                  onClick={() => handleViewDetail(s)}
+                >
+                  {s.avatar && !failedImgs[s.avatar] ? (
+                    <Image
+                      className={styles.rowAvatar}
+                      src={s.avatar}
+                      mode="aspectFill"
+                      onError={() => markImgFailed(s.avatar)}
+                    />
+                  ) : (
+                    <View className={styles.rowAvatarFallback}>
+                      <Text>{(s.name || '?').slice(0, 1)}</Text>
+                    </View>
+                  )}
+                  <Text className={styles.rowName}>{s.name}</Text>
+                  <Text className={styles.offlineTag}>未开播</Text>
+                </View>
+              ))}
+            </View>
+          )}
         </View>
       )}
 
-      {offline.length > 0 && (
-        <View className={styles.section}>
-          {renderGroupHeader('未开播', offline.length, true, living.length === 0)}
-          {renderCards(offline)}
+      {/* 右下角 Things 3 风格浮动 + 快速添加键 */}
+      <View
+        className={styles.fab}
+        hoverClass={styles.fabPressed}
+        hoverStayTime={80}
+        onClick={() => setSheetOpen(true)}
+      >
+        <Icon name="plus" size={40} color="#FFFFFF" strokeWidth={2.2} />
+      </View>
+
+      {/* 快速添加与提醒额度半屏白抽屉 */}
+      {sheetOpen && (
+        <View className={styles.sheetMask} catchMove onClick={() => setSheetOpen(false)}>
+          <View className={styles.sheetPanel} onClick={(e) => e.stopPropagation()}>
+            <View className={styles.sheetHandle} />
+            <View className={styles.sheetAddRow}>
+              <Input
+                className={styles.sheetInput}
+                placeholder="输入抖音号或粘贴直播间链接"
+                value={input}
+                onInput={(e) => setInput(e.detail.value)}
+                confirmType="done"
+                adjustPosition
+                onConfirm={handleAdd}
+              />
+              <View
+                className={classnames(styles.sheetAddBtn, adding && styles.disabled)}
+                hoverClass={styles.pressed}
+                hoverStayTime={80}
+                onClick={adding ? undefined : handleAdd}
+              >
+                <Text>{adding ? '添加中' : '添加'}</Text>
+              </View>
+            </View>
+
+            {canNotify && (
+              <View className={styles.sheetQuotaBox}>
+                <View className={styles.sheetQuotaHead}>
+                  <View>
+                    <Text className={styles.sheetQuotaTitle}>
+                      剩余 {quota ? quotaDisplay : '—'} 次提醒
+                    </Text>
+                    <Text className={styles.sheetQuotaHint}>{quotaView.hint}</Text>
+                  </View>
+                  <View
+                    className={classnames(styles.sheetEarnBtn, notifyBusy && styles.disabled)}
+                    hoverClass={styles.pressed}
+                    hoverStayTime={80}
+                    onClick={handleEarnQuota}
+                  >
+                    <Text>{notifyBusy ? '…' : '+1 攒额度'}</Text>
+                  </View>
+                </View>
+                <View className={styles.sheetTrack}>
+                  <View
+                    className={styles.sheetFill}
+                    style={{ width: `${Math.round(quotaProgress(quota) * 100)}%` }}
+                  />
+                </View>
+              </View>
+            )}
+          </View>
         </View>
       )}
     </View>

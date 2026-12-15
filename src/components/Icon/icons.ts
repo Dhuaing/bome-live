@@ -19,7 +19,9 @@ export type IconName =
   | 'loader'
   | 'shield'
   | 'chevron'
-  | 'x';
+  | 'x'
+  | 'plus'
+  | 'back';
 
 export const ICON_PATHS: Record<IconName, string> = {
   eye: `<path d='M1 12s4-7 11-7 11 7 11 7-4 7-11 7S1 12 1 12z'/><circle cx='12' cy='12' r='3'/>`,
@@ -33,7 +35,9 @@ export const ICON_PATHS: Record<IconName, string> = {
   loader: `<path d='M12 3a9 9 0 1 0 9 9'/>`,
   shield: `<path d='M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z'/><path d='M9 12l2 2 4-4'/>`,
   chevron: `<path d='M9 6l6 6-6 6'/>`,
-  x: `<path d='M16 8l-8 8M8 8l8 8'/>`
+  x: `<path d='M16 8l-8 8M8 8l8 8'/>`,
+  plus: `<path d='M12 5v14M5 12h14'/>`,
+  back: `<path d='M15 6l-6 6 6 6'/>`
 };
 
 /** 默认图标色：与 $color-text-secondary 一致 */
@@ -64,5 +68,9 @@ export function buildIconSvg(name: IconName, color?: string, strokeWidth?: numbe
 }
 
 export function iconDataUri(name: IconName, color?: string, strokeWidth?: number): string {
-  return 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(buildIconSvg(name, color, strokeWidth));
+  // encodeURIComponent 不编码括号/单引号；括号若漏出会在 CSS url("...") 中被异常截断
+  const encoded = encodeURIComponent(buildIconSvg(name, color, strokeWidth))
+    .replace(/\(/g, '%28')
+    .replace(/\)/g, '%29');
+  return 'data:image/svg+xml;charset=utf-8,' + encoded;
 }

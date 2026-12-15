@@ -2,278 +2,511 @@
 
 .page {
   min-height: 100vh;
-  // 顶部一抹品牌红晕染渐隐到中性灰（比平铺浅灰多一层品牌呼吸感；
-  // 渐变固定高度 + no-repeat，页面拉长时下方自然延续 background-color）
-  background-color: $color-bg-page;
-  background-image: linear-gradient(180deg, $hero-tint 0%, $color-bg-page 520rpx);
-  background-repeat: no-repeat;
-  padding-bottom: $spacing-xl;
-}
-
-.heroSection {
-  padding: $spacing-lg $spacing-lg 0;
-}
-
-// 大屏轮播：weapp Swiper 必须给确定高度；卡片高度自动撑满每屏
-// （在播屏内容较多，按偏高一侧取值；离线屏底部留白由 dots 占位补齐视觉）
-.heroSwiper {
-  height: 620rpx;
-  border-radius: $radius-xl;
-}
-
-.heroCard {
-  position: relative;
-  height: 100%;
   box-sizing: border-box;
-  border-radius: $radius-xl;
-  overflow: hidden;
-  padding: $spacing-xl;
-  color: $color-text-primary;
-  background: $hero-card-bg;
-  border: 1rpx solid $hero-card-border;
-  box-shadow: 0 2rpx 8rpx rgba(30, 30, 40, 0.04), 0 12rpx 32rpx rgba(30, 30, 40, 0.06);
+  background-color: $color-bg-page;
+  padding-left: 44rpx;
+  padding-right: 44rpx;
+  padding-bottom: 180rpx;
 }
 
-.heroLiving {
-  // 在播：白卡 + 右上角一抹珊瑚柔光（极简方案下品牌色只点在「正在发生」的地方）
-  background: $hero-card-bg;
-
-  &::before {
-    content: '';
-    position: absolute;
-    top: -120rpx;
-    right: -120rpx;
-    width: 420rpx;
-    height: 420rpx;
-    border-radius: 50%;
-    background: radial-gradient(circle, $hero-card-glow 0%, transparent 70%);
-    pointer-events: none;
-  }
-}
-
-.heroHeader {
-  position: relative;
-  z-index: 1;
+.header {
   display: flex;
-  align-items: center;
-  margin-bottom: $spacing-lg;
+  align-items: flex-start;
+  justify-content: space-between;
+  padding-top: 12rpx;
+  margin-bottom: 44rpx;
 }
 
-.heroAvatar {
-  width: 120rpx;
-  height: 120rpx;
-  border-radius: 50%;
-  margin-right: $spacing-md;
-  border: 4rpx solid $color-bg-card;
-  box-shadow: 0 4rpx 16rpx rgba(30, 30, 40, 0.1);
+.headerLeft {
+  display: flex;
+  flex-direction: column;
 }
 
-.heroInfo {
-  flex: 1;
-  min-width: 0;
-}
-
-.heroName {
-  font-size: $font-size-xxl;
+.brandTitle {
+  font-size: 50rpx;
   font-weight: $font-weight-bold;
-  margin-bottom: 8rpx;
-}
-
-.heroPlatform {
-  display: inline-block;
-  font-size: $font-size-xs;
-  padding: 2rpx 14rpx;
-  border-radius: $radius-round;
-  background: $color-bg-hover;
-  color: $color-text-secondary;
-}
-
-.heroStatus {
-  position: relative;
-  z-index: 1;
-  margin-bottom: $spacing-lg;
-}
-
-.statusLiving {
-  display: flex;
-  align-items: center;
-  font-size: $font-size-lg;
-  font-weight: $font-weight-semibold;
-}
-
-.liveDot {
-  width: 18rpx;
-  height: 18rpx;
-  border-radius: 50%;
-  background: $color-primary;
-  margin-right: $spacing-sm;
-  animation: blink 1.2s ease-in-out infinite;
-}
-
-@keyframes blink {
-  0%,
-  100% {
-    opacity: 1;
-    box-shadow: 0 0 0 0 rgba(255, 107, 107, 0.6);
-  }
-  50% {
-    opacity: 0.7;
-    box-shadow: 0 0 0 12rpx rgba(255, 107, 107, 0);
-  }
-}
-
-.heroRoom {
-  position: relative;
-  z-index: 1;
-  margin-bottom: $spacing-lg;
-}
-
-.roomTitle {
-  display: block; // Text 默认 inline，text-ellipsis 需要 block 才生效
-  font-size: $font-size-md;
+  letter-spacing: -1rpx;
+  line-height: 1.15;
   color: $color-text-primary;
-  margin-bottom: $spacing-sm;
+}
+
+.healthPill {
+  display: inline-flex;
+  align-items: center;
+  margin-top: 12rpx;
+}
+
+.healthDot {
+  width: 14rpx;
+  height: 14rpx;
+  border-radius: 50%;
+  margin-right: 12rpx;
+  flex-shrink: 0;
+}
+
+.tone_unknown {
+  background: $color-text-disabled;
+}
+
+.tone_ok {
+  background: $color-success;
+  box-shadow: 0 0 0 6rpx rgba(16, 185, 129, 0.14);
+}
+
+.tone_warn {
+  background: $color-warning;
+  box-shadow: 0 0 0 6rpx rgba(245, 158, 11, 0.18);
+}
+
+.tone_bad {
+  background: $color-error;
+  box-shadow: 0 0 0 6rpx rgba(229, 57, 53, 0.18);
+}
+
+.healthText {
+  font-size: 24rpx;
+  color: $color-text-secondary;
+  font-weight: $font-weight-medium;
+}
+
+.quotaPill {
+  display: inline-flex;
+  align-items: center;
+  height: 64rpx;
+  padding: 0 24rpx;
+  margin-top: 6rpx;
+  border-radius: $radius-round;
+  background: $color-bg-surface;
+}
+
+.quotaPillNum {
+  margin-left: 10rpx;
+  font-size: 24rpx;
+  font-weight: $font-weight-semibold;
+  color: $color-text-primary;
+}
+
+.skeletonWrap {
+  padding-top: 8rpx;
+}
+
+.content {
+  display: flex;
+  flex-direction: column;
+}
+
+// ── 在播悬浮卡片 ──
+.liveList {
+  display: flex;
+  flex-direction: column;
+  margin-bottom: 40rpx;
+}
+
+.liveCard {
+  background: $color-bg-card;
+  border-radius: 44rpx;
+  padding: 24rpx 24rpx 28rpx;
+  border: 1rpx solid $hero-card-border;
+  box-shadow: $shadow-float-card;
+  margin-bottom: 28rpx;
+
+  &:last-child {
+    margin-bottom: 0;
+  }
+}
+
+.cardPressed {
+  opacity: 0.96;
+}
+
+.coverWrap {
+  width: 100%;
+  height: 336rpx;
+  border-radius: 28rpx;
+  overflow: hidden;
+  background: $color-bg-surface;
+}
+
+.coverWrapCompact {
+  height: 236rpx;
+}
+
+.coverImg {
+  width: 100%;
+  height: 100%;
+}
+
+.coverFallback {
+  width: 100%;
+  height: 100%;
+  background: linear-gradient(145deg, #f3f4f7 0%, #e8ebf0 100%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 24rpx;
+  box-sizing: border-box;
+}
+
+.coverFallbackAvatar {
+  width: 96rpx;
+  height: 96rpx;
+  border-radius: 50%;
+  margin-bottom: 16rpx;
+  border: 4rpx solid #ffffff;
+}
+
+.coverFallbackTitle {
+  max-width: 85%;
+  font-size: 26rpx;
+  color: $color-text-secondary;
   @include text-ellipsis;
 }
 
-.roomMeta {
-  display: flex;
-  align-items: center;
-  font-size: $font-size-sm;
-  color: $color-text-secondary;
-}
-
-.roomMetaItem {
-  margin-right: $spacing-lg;
-}
-
-.heroActions {
-  position: relative;
-  z-index: 1;
-  display: flex;
-  gap: $spacing-md;
-}
-
-.primaryBtn {
-  @include button-reset;
-  flex: 1;
-  height: $button-height-md;
-  background: $gradient-primary;
-  box-shadow: 0 8rpx 24rpx rgba(255, 107, 107, 0.28);
-  color: $color-text-white;
-  font-size: $font-size-md;
-  font-weight: $font-weight-semibold;
-  border-radius: $radius-button;
-  transition: opacity $transition-fast, transform $transition-fast;
-}
-
-.secondaryBtn {
-  @include button-reset;
-  height: $button-height-md;
-  padding: 0 $spacing-lg;
-  background: $color-bg-hover;
-  color: $color-text-primary;
-  font-size: $font-size-md;
-  border-radius: $radius-button;
-  transition: opacity $transition-fast;
-}
-
-// 按压态：H5 走 :active，小程序走 hover-class="pressed"。
-// WXSS 不支持 :active，所以两套都要写，否则小程序端没有按压反馈。
-.primaryBtn:active,
-.primaryBtn.pressed {
-  opacity: 0.9;
-  transform: scale(0.98);
-}
-
-.secondaryBtn:active,
-.secondaryBtn.pressed {
-  opacity: 0.8;
-}
-
-.section {
-  margin-top: $spacing-xl;
-  padding: 0 $spacing-lg;
-}
-
-.sectionHeader {
+.liveFooter {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  margin-bottom: $spacing-md;
+  padding: 24rpx 8rpx 4rpx;
 }
 
-.sectionTitle {
-  font-size: $font-size-xl;
-  font-weight: $font-weight-semibold;
-  color: $color-text-primary;
+.liveInfo {
+  flex: 1;
+  min-width: 0;
+  margin-right: 20rpx;
 }
 
-.sectionMore {
-  font-size: $font-size-sm;
-  color: $color-text-tertiary;
-}
-
-// 图标 + 文字同行：Text 里不能嵌 Image，外层改 View 后需要 flex 对齐
-.roomMetaItem {
-  display: inline-flex;
+.liveTitleRow {
+  display: flex;
   align-items: center;
 }
 
-.metaIcon {
-  margin-right: 6rpx;
+.liveName {
+  flex: 0 1 auto;
+  min-width: 0;
+  font-size: 30rpx;
+  font-weight: $font-weight-bold;
+  color: $color-text-primary;
+  @include text-ellipsis;
 }
 
-// 加载骨架：与 .heroSection 同款内边距，数据到达时轮播位置不跳
-.skeletonWrap {
-  padding: $spacing-lg $spacing-lg 0;
-}
-
-// 没人在播时的汇总卡：不进 Swiper，高度随内容
-.heroSummary {
-  height: auto;
-}
-
-.summaryIcon {
-  width: 88rpx;
-  height: 88rpx;
+.liveDot {
+  width: 12rpx;
+  height: 12rpx;
   border-radius: 50%;
-  background: rgba(255, 107, 107, 0.1);
+  background: $color-live;
+  margin: 0 10rpx 0 12rpx;
+  flex-shrink: 0;
+  animation: livePulse 1.7s ease-in-out infinite;
+}
+
+@keyframes livePulse {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.45;
+  }
+}
+
+.liveMeta {
+  font-size: 24rpx;
+  font-weight: $font-weight-semibold;
+  color: $color-live;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.liveRoomTitle {
+  display: block;
+  margin-top: 6rpx;
+  font-size: 24rpx;
+  color: $color-text-secondary;
+  @include text-ellipsis;
+}
+
+.enterBtn {
+  flex-shrink: 0;
+  height: 68rpx;
+  padding: 0 28rpx;
+  border-radius: $radius-round;
+  background: $color-primary;
+  color: $color-text-white;
+  font-size: 24rpx;
+  font-weight: $font-weight-semibold;
   display: flex;
   align-items: center;
   justify-content: center;
-  margin-bottom: $spacing-md;
+  box-shadow: $shadow-primary-btn;
 }
 
-.summaryTitle {
-  display: block;
-  font-size: $font-size-xl;
-  font-weight: $font-weight-semibold;
+// ── 全员未开播 / 空态守护卡 ──
+.idleCard,
+.emptyCard {
+  background: $color-bg-surface-soft;
+  border: 1rpx solid $color-border;
+  border-radius: 44rpx;
+  padding: 52rpx 40rpx;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  margin-bottom: 44rpx;
+}
+
+.idleIconWrap,
+.emptyIconWrap {
+  width: 88rpx;
+  height: 88rpx;
+  border-radius: 50%;
+  background: $color-bg-card;
+  border: 1rpx solid $color-border;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin-bottom: 24rpx;
+  box-shadow: 0 8rpx 24rpx rgba(15, 23, 42, 0.04);
+}
+
+.idleTitle,
+.emptyTitle {
+  font-size: 32rpx;
+  font-weight: $font-weight-bold;
   color: $color-text-primary;
-  margin-bottom: $spacing-xs;
 }
 
-.summarySub {
-  display: block;
-  font-size: $font-size-sm;
+.idleSub,
+.emptySub {
+  margin-top: 10rpx;
+  font-size: 24rpx;
   color: $color-text-secondary;
   line-height: 1.6;
-  margin-bottom: $spacing-lg;
 }
 
-// 分组标题：标题 + 人数
-.titleRow {
+.primaryPillBtn {
+  margin-top: 32rpx;
+  height: 76rpx;
+  padding: 0 42rpx;
+  border-radius: $radius-round;
+  background: $color-primary;
+  color: $color-text-white;
+  font-size: 26rpx;
+  font-weight: $font-weight-semibold;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: $shadow-primary-btn;
+}
+
+// ── 未开播清淡清单（Things 3 无外框直接铺于白布） ──
+.offlineList {
   display: flex;
-  align-items: baseline;
+  flex-direction: column;
 }
 
-.groupCount {
-  margin-left: $spacing-xs;
-  font-size: $font-size-sm;
+.offlineRow {
+  display: flex;
+  align-items: center;
+  padding: 26rpx 4rpx;
+}
+
+.offlineRowBorder {
+  border-top: 1rpx solid $color-divider;
+}
+
+.rowPressed {
+  opacity: 0.65;
+}
+
+.rowAvatar {
+  width: 76rpx;
+  height: 76rpx;
+  border-radius: 50%;
+  flex-shrink: 0;
+  background: $color-bg-surface;
+}
+
+.rowAvatarFallback {
+  width: 76rpx;
+  height: 76rpx;
+  border-radius: 50%;
+  flex-shrink: 0;
+  background: $color-bg-surface;
+  color: $color-text-secondary;
+  font-size: 28rpx;
+  font-weight: $font-weight-semibold;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.rowName {
+  flex: 1;
+  min-width: 0;
+  margin: 0 24rpx;
+  font-size: 30rpx;
   font-weight: $font-weight-medium;
-  color: $color-primary;
+  color: $color-text-primary;
+  @include text-ellipsis;
 }
 
-.groupCountMuted {
-  color: $color-text-tertiary;
+.offlineTag {
+  flex-shrink: 0;
+  font-size: 22rpx;
+  font-weight: $font-weight-medium;
+  color: $color-text-secondary;
+  background: $color-bg-surface;
+  padding: 8rpx 20rpx;
+  border-radius: $radius-round;
+}
+
+// ── Things 3 浮动 + 快速添加键 ──
+.fab {
+  position: fixed;
+  right: 40rpx;
+  bottom: 44rpx;
+  width: 92rpx;
+  height: 92rpx;
+  border-radius: 50%;
+  background: $color-primary;
+  box-shadow: 0 18rpx 44rpx rgba(20, 21, 24, 0.24);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 40;
+}
+
+.fabPressed {
+  transform: scale(0.94);
+  opacity: 0.9;
+}
+
+// ── 半屏白抽屉（添加主播 + 提醒额度） ──
+.sheetMask {
+  position: fixed;
+  left: 0;
+  right: 0;
+  top: 0;
+  bottom: 0;
+  background: rgba(15, 23, 42, 0.16);
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  z-index: 100;
+}
+
+.sheetPanel {
+  background: $color-bg-card;
+  border-radius: 52rpx 52rpx 0 0;
+  padding: 20rpx 40rpx 56rpx;
+  padding-bottom: calc(56rpx + env(safe-area-inset-bottom));
+  box-shadow: 0 -20rpx 60rpx rgba(15, 23, 42, 0.12);
+}
+
+.sheetHandle {
+  width: 72rpx;
+  height: 8rpx;
+  border-radius: $radius-round;
+  background: $color-border;
+  margin: 0 auto 34rpx;
+}
+
+.sheetAddRow {
+  display: flex;
+  align-items: center;
+  margin-bottom: 28rpx;
+}
+
+.sheetInput {
+  flex: 1;
+  width: 0;
+  min-width: 0;
+  height: 88rpx;
+  border-radius: 28rpx;
+  border: 2rpx solid $color-border;
+  background: $color-bg-page;
+  padding: 0 28rpx;
+  font-size: 28rpx;
+  color: $color-text-primary;
+  box-sizing: border-box;
+}
+
+.sheetAddBtn {
+  flex-shrink: 0;
+  height: 88rpx;
+  padding: 0 40rpx;
+  margin-left: 20rpx;
+  border-radius: $radius-round;
+  background: $color-primary;
+  color: $color-text-white;
+  font-size: 28rpx;
+  font-weight: $font-weight-semibold;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.sheetQuotaBox {
+  background: $color-bg-surface;
+  border-radius: 34rpx;
+  padding: 30rpx 32rpx;
+}
+
+.sheetQuotaHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 22rpx;
+}
+
+.sheetQuotaTitle {
+  display: block;
+  font-size: 28rpx;
+  font-weight: $font-weight-semibold;
+  color: $color-text-primary;
+}
+
+.sheetQuotaHint {
+  display: block;
+  margin-top: 4rpx;
+  font-size: 22rpx;
+  color: $color-text-secondary;
+}
+
+.sheetEarnBtn {
+  flex-shrink: 0;
+  height: 60rpx;
+  padding: 0 24rpx;
+  border-radius: $radius-round;
+  background: $color-bg-card;
+  border: 1rpx solid $color-border;
+  color: $color-text-primary;
+  font-size: 24rpx;
+  font-weight: $font-weight-semibold;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.sheetTrack {
+  height: 10rpx;
+  border-radius: $radius-round;
+  background: #e4e6ec;
+  overflow: hidden;
+}
+
+.sheetFill {
+  height: 100%;
+  border-radius: $radius-round;
+  background: $color-primary;
+  transition: width $transition-base;
+}
+
+.pressed {
+  opacity: 0.78;
+}
+
+.disabled {
+  opacity: 0.55;
 }

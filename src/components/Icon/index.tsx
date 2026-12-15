@@ -1,5 +1,5 @@
 import React, { useMemo } from 'react';
-import { Image } from '@tarojs/components';
+import { View } from '@tarojs/components';
 import classnames from 'classnames';
 import { iconDataUri, type IconName } from './icons';
 import styles from './index.module.scss';
@@ -17,15 +17,22 @@ interface IconProps {
   className?: string;
 }
 
-/** 线性图标：SVG → data URI → <Image>（小程序不支持内联 svg 标签） */
+/**
+ * 线性图标：SVG data URI → CSS background-image。
+ *
+ * 微信端 <image> 不支持直接渲染 data:image/svg+xml，实测在开发者工具与真机
+ * 都会空白隐形；改用 <View> 的 backgroundImage 承载编码后的 SVG，零额外静态图且清晰锐利。
+ */
 const Icon: React.FC<IconProps> = ({ name, size = 28, color, strokeWidth, className }) => {
   const src = useMemo(() => iconDataUri(name, color, strokeWidth), [name, color, strokeWidth]);
   return (
-    <Image
+    <View
       className={classnames(styles.icon, className)}
-      src={src}
-      mode="aspectFit"
-      style={{ width: `${size}rpx`, height: `${size}rpx` }}
+      style={{
+        width: `${size}rpx`,
+        height: `${size}rpx`,
+        backgroundImage: `url("${src}")`
+      }}
     />
   );
 };

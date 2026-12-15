@@ -4,10 +4,13 @@
  * 格式化数字为万单位
  */
 export const formatCount = (count: number): string => {
+  if (!Number.isFinite(count) || count <= 0) {
+    return '0';
+  }
   if (count >= 10000) {
     return (count / 10000).toFixed(1) + '万';
   }
-  return count.toString();
+  return Math.floor(count).toString();
 };
 
 /**
@@ -34,8 +37,12 @@ export const formatDuration = (startTime: number): string => {
  * 格式化时长（分钟 -> 时分）
  */
 export const formatMinutes = (minutes: number): string => {
-  const h = Math.floor(minutes / 60);
-  const m = minutes % 60;
+  if (!Number.isFinite(minutes) || minutes <= 0) {
+    return '0分钟';
+  }
+  const total = Math.floor(minutes);
+  const h = Math.floor(total / 60);
+  const m = total % 60;
   if (h > 0) {
     return `${h}小时${m}分`;
   }

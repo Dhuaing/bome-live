@@ -14,6 +14,7 @@ const { mergeStreamer, mergeStreamerList, toUniqueIds } = require('../src/hooks/
 const { mergeStatusSnapshot, STATUS_STALE_MS } = require('../src/hooks/statusMapMerge');
 const { formatCount, formatDuration, formatMinutes } = require('../src/utils/time');
 const { describeQuota } = require('../src/utils/quota');
+const { normalizeNavBarMetrics, DEFAULT_NAV_BAR } = require('../src/utils/navBarMetrics');
 
 const FOLLOW = {
   id: '123',
@@ -35,19 +36,23 @@ const STATUS = {
   avatar: 'new.png',
   roomTitle: '直播中',
   viewerCount: 99,
+  likeCount: 6200,
+  roomCover: 'cover.jpg',
   liveStartTime: 12345,
   roomUrl: 'https://live.douyin.com/123?x=1'
 };
 
 // ── 关注记录 + 实时状态合并 ──
 
-test('mergeStreamer：实时状态覆盖昵称/头像/房间信息', () => {
+test('mergeStreamer：实时状态覆盖昵称/头像/房间信息（含封面与点赞）', () => {
   const s = mergeStreamer(FOLLOW, STATUS);
   assert.strictEqual(s.name, '实时昵称');
   assert.strictEqual(s.avatar, 'new.png');
   assert.strictEqual(s.status, 'living');
   assert.strictEqual(s.roomTitle, '直播中');
   assert.strictEqual(s.viewerCount, 99);
+  assert.strictEqual(s.likeCount, 6200);
+  assert.strictEqual(s.roomCover, 'cover.jpg');
   assert.strictEqual(s.roomUrl, 'https://live.douyin.com/123?x=1');
 });
 
@@ -92,6 +97,14 @@ test('formatCount：万单位与普通数字', () => {
   assert.strictEqual(formatCount(123456), '12.3万');
 });
 
+test('formatCount：负数/NaN/Infinity 安全回退 0，小数向下取整', () => {
+  assert.strictEqual(formatCount(-10), '0');
+  assert.strictEqual(formatCount(NaN), '0');
+  assert.strictEqual(formatCount(Infinity), '0');
+  assert.strictEqual(formatCount(-Infinity), '0');
+  assert.strictEqual(formatCount(12.9), '12');
+});
+
 test('formatDuration：零值/负数/NaN 安全，正常时分格式化', () => {
   assert.strictEqual(formatDuration(0), '0分钟');
   assert.strictEqual(formatDuration(-1), '0分钟');
@@ -105,10 +118,14 @@ test('formatDuration：设备时钟偏差导致未来时间 → 钳到 0 分钟'
   assert.strictEqual(formatDuration(Date.now() + 60 * 1000), '0分钟');
 });
 
-test('formatMinutes：分钟转时分', () => {
+test('formatMinutes：分钟转时分与非法值防护', () => {
   assert.strictEqual(formatMinutes(125), '2小时5分');
   assert.strictEqual(formatMinutes(30), '30分钟');
   assert.strictEqual(formatMinutes(0), '0分钟');
+  assert.strictEqual(formatMinutes(-15), '0分钟');
+  assert.strictEqual(formatMinutes(NaN), '0分钟');
+  assert.strictEqual(formatMinutes(Infinity), '0分钟');
+  assert.strictEqual(formatMinutes(61.9), '1小时1分');
 });
 
 // ── 订阅额度展示（宁虚低不虚高）──
@@ -182,4 +199,40 @@ test('mergeStatusSnapshot：已取关的主播从状态与时间表里清掉', (
   assert.ok(out.statuses.a);
   assert.strictEqual(out.statuses.x, undefined);
   assert.strictEqual(out.lastGoodAt.x, undefined);
+});
+
+// ── 自定义导航栏几何归一化（防止异常机型胶囊 rect 塌陷/顶出视口）──
+
+test('normalizeNavBarMetrics：正常 iOS 胶囊 rect 精确透传并预留 8px 间距', () => {
+  assert.deepStrictEqual(normalizeNavBarMetrics({ top: 50, height: 32, bottom: 82 }), {
+    capsuleTop: 50,
+    capsuleHeight: 32,
+    safeTop: 90
+  });
+});
+
+test('normalizeNavBarMetrics：缺失/全零/负数/NaN 退回默认安全值', () => {
+  assert.deepStrictEqual(normalizeNavBarMetrics(null), DEFAULT_NAV_BAR);
+  assert.deepStrictEqual(normalizeNavBarMetrics(undefined), DEFAULT_NAV_BAR);
+  assert.deepStrictEqual(normalizeNavBarMetrics({ top: 0, height: 0, bottom: 0 }), DEFAULT_NAV_BAR);
+  assert.deepStrictEqual(normalizeNavBarMetrics({ top: -10, height: 32, bottom: 22 }), DEFAULT_NAV_BAR);
+  assert.deepStrictEqual(normalizeNavBarMetrics({ top: NaN, height: 32, bottom: 80 }), DEFAULT_NAV_BAR);
+});
+
+test('normalizeNavBarMetrics：越界极端值夹紧到合理安全区间，损坏的 bottom 按 top+height 修正', () => {
+  assert.deepStrictEqual(normalizeNavBarMetrics({ top: 5, height: 10, bottom: 15 }), {
+    capsuleTop: 20,
+    capsuleHeight: 26,
+    safeTop: 60
+  });
+  assert.deepStrictEqual(normalizeNavBarMetrics({ top: 300, height: 120, bottom: 500 }), {
+    capsuleTop: 90,
+    capsuleHeight: 48,
+    safeTop: 140
+  });
+  assert.deepStrictEqual(normalizeNavBarMetrics({ top: 48, height: 32, bottom: 40 }), {
+    capsuleTop: 48,
+    capsuleHeight: 32,
+    safeTop: 88
+  });
 });

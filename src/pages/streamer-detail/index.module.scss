@@ -2,231 +2,141 @@
 
 .page {
   min-height: 100vh;
-  // 与首页/订阅页同款顶部品牌晕染，全 App 观感统一
   background-color: $color-bg-page;
-  background-image: linear-gradient(180deg, $hero-tint 0%, $color-bg-page 520rpx);
-  background-repeat: no-repeat;
-  padding-bottom: $spacing-xl;
+  display: flex;
+  flex-direction: column;
 }
 
-.header {
-  background: $color-bg-card;
-  padding: $spacing-xl $spacing-lg;
+.backBtn {
+  position: fixed;
+  left: 32rpx;
+  z-index: 30;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.86);
   display: flex;
   align-items: center;
+  justify-content: center;
+  box-shadow: 0 4rpx 16rpx rgba(15, 23, 42, 0.08);
+}
+
+.heroCoverWrap {
+  position: relative;
+  width: 100%;
+  height: 490rpx;
+  flex-shrink: 0;
+  overflow: hidden;
+}
+
+.heroCoverImg {
+  width: 100%;
+  height: 100%;
+}
+
+.heroCoverFallback {
+  width: 100%;
+  height: 100%;
+  background: linear-gradient(155deg, #f3f4f7 0%, #e6e9f0 55%, #ffffff 100%);
+}
+
+.heroFade {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 0;
+  bottom: 0;
+  background: linear-gradient(
+    180deg,
+    rgba(255, 255, 255, 0.06) 0%,
+    rgba(255, 255, 255, 0) 42%,
+    rgba(255, 255, 255, 0.88) 84%,
+    #ffffff 100%
+  );
+  pointer-events: none;
+}
+
+.body {
+  position: relative;
+  z-index: 10;
+  flex: 1;
+  margin-top: -104rpx;
+  padding: 0 52rpx 68rpx;
+  padding-bottom: calc(68rpx + env(safe-area-inset-bottom));
+  display: flex;
+  flex-direction: column;
+}
+
+.identity {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
 }
 
 .avatar {
-  width: 140rpx;
-  height: 140rpx;
+  width: 164rpx;
+  height: 164rpx;
   border-radius: 50%;
-  margin-right: $spacing-lg;
-  border: 4rpx solid $color-border;
+  border: 8rpx solid $color-bg-page;
+  box-shadow: 0 20rpx 50rpx rgba(15, 23, 42, 0.12);
+  background: $color-bg-surface;
 }
 
-.info {
-  flex: 1;
-  min-width: 0;
+.avatarFallback {
+  width: 164rpx;
+  height: 164rpx;
+  border-radius: 50%;
+  border: 8rpx solid $color-bg-page;
+  background: $color-bg-surface;
+  color: $color-text-secondary;
+  font-size: 56rpx;
+  font-weight: $font-weight-bold;
+  display: flex;
+  align-items: center;
+  justify-content: center;
 }
 
 .name {
-  display: block; // Taro 的 Text 默认 inline，块级间距需要 block
-  font-size: $font-size-xxl;
+  margin-top: 24rpx;
+  font-size: 46rpx;
   font-weight: $font-weight-bold;
+  letter-spacing: -1rpx;
   color: $color-text-primary;
-  margin-bottom: $spacing-xs;
 }
 
-.platformRow {
-  display: flex;
+.statusPill {
+  display: inline-flex;
   align-items: center;
-  margin-bottom: $spacing-xs;
-}
-
-.platformTag {
-  font-size: $font-size-xs;
-  padding: 2rpx 14rpx;
+  margin-top: 16rpx;
+  padding: 8rpx 24rpx;
   border-radius: $radius-round;
-  margin-right: $spacing-sm;
-}
-
-.category {
-  font-size: $font-size-xs;
-  color: $color-text-tertiary;
-}
-
-.followBtn {
-  @include button-reset;
-  height: $button-height-md;
-  padding: 0 $spacing-xl;
-  background: $gradient-primary;
-  color: $color-text-white;
-  font-size: $font-size-md;
+  font-size: 24rpx;
   font-weight: $font-weight-semibold;
-  border-radius: $radius-button;
-  transition: opacity $transition-fast, transform $transition-fast;
 }
 
-.followed {
-  background: $color-bg-hover;
+.statusLiving {
+  background: $color-live-bg;
+  color: $color-live;
+}
+
+.statusOffline {
+  background: $color-bg-surface;
   color: $color-text-secondary;
-}
-
-.liveCard {
-  margin: $spacing-lg;
-  border-radius: $radius-xl;
-  overflow: hidden;
-  position: relative;
-  background: $hero-card-bg;
-  border: 1rpx solid $hero-card-border;
-  color: $color-text-primary;
-  box-shadow: 0 2rpx 8rpx rgba(30, 30, 40, 0.04), 0 12rpx 32rpx rgba(30, 30, 40, 0.06);
-}
-
-.liveCardLiving {
-  // 在播：白卡 + 右上角珊瑚柔光（与首页轮播卡同款）
-  &::before {
-    content: '';
-    position: absolute;
-    top: -120rpx;
-    right: -120rpx;
-    width: 420rpx;
-    height: 420rpx;
-    border-radius: 50%;
-    background: radial-gradient(circle, $hero-card-glow 0%, transparent 70%);
-    pointer-events: none;
-  }
-}
-
-.liveCardContent {
-  position: relative;
-  z-index: 1;
-  padding: $spacing-xl;
-}
-
-.statusRow {
-  display: flex;
-  align-items: center;
-  margin-bottom: $spacing-md;
 }
 
 .liveDot {
-  width: 18rpx;
-  height: 18rpx;
+  width: 12rpx;
+  height: 12rpx;
   border-radius: 50%;
-  background: $color-primary;
-  margin-right: $spacing-sm;
-  animation: blink 1.2s ease-in-out infinite;
+  background: $color-live;
+  margin-right: 12rpx;
 }
 
-@keyframes blink {
-  0%,
-  100% {
-    opacity: 1;
-  }
-  50% {
-    opacity: 0.5;
-  }
-}
-
-.statusText {
-  font-size: $font-size-lg;
-  font-weight: $font-weight-semibold;
-}
-
-.offlineStatus {
-  font-size: $font-size-lg;
-  color: $color-text-secondary;
-}
-
-.roomTitle {
-  display: block; // Text 默认 inline，margin-bottom 需要 block 才生效
-  font-size: $font-size-md;
-  color: $color-text-primary;
-  margin-bottom: $spacing-md;
-  line-height: 1.5;
-}
-
-.roomMeta {
-  display: flex;
-  margin-bottom: $spacing-lg;
-}
-
-.metaItem {
-  font-size: $font-size-sm;
-  color: $color-text-secondary;
-  margin-right: $spacing-lg;
-}
-
-.enterBtn {
-  @include button-reset;
-  width: 100%;
-  height: $button-height-md;
-  background: $gradient-primary;
-  color: $color-text-white;
-  font-size: $font-size-md;
-  font-weight: $font-weight-semibold;
-  border-radius: $radius-button;
-  transition: opacity $transition-fast, transform $transition-fast;
-}
-
-.offlineBtn {
-  @include button-reset;
-  width: 100%;
-  height: $button-height-md;
-  background: $color-bg-hover;
-  color: $color-text-primary;
-  font-size: $font-size-md;
-  border-radius: $radius-button;
-  transition: opacity $transition-fast;
-}
-
-// 按压态：H5 用 :active，小程序用 hover-class="pressed"（WXSS 不支持 :active）
-.followBtn:active,
-.followBtn.pressed {
-  opacity: 0.9;
-  transform: scale(0.98);
-}
-
-.enterBtn:active,
-.enterBtn.pressed {
-  opacity: 0.9;
-  transform: scale(0.98);
-}
-
-.offlineBtn:active,
-.offlineBtn.pressed {
-  opacity: 0.8;
-}
-
-.description {
-  margin: 0 $spacing-lg $spacing-lg;
-  background: $color-bg-card;
-  border-radius: $radius-lg;
-  padding: $spacing-lg;
-  box-shadow: $shadow-card;
-}
-
-.descTitle {
-  display: block; // Text 默认 inline，否则标题与内容挤在同一行
-  font-size: $font-size-md;
-  font-weight: $font-weight-semibold;
-  color: $color-text-primary;
-  margin-bottom: $spacing-sm;
-}
-
-// 刷新指示点：固定占位，loading 时才闪烁，状态文字不再因「(刷新中...)」来回跳
 .syncDot {
-  flex-shrink: 0;
-  width: 10rpx;
-  height: 10rpx;
-  margin-left: $spacing-sm;
+  width: 8rpx;
+  height: 8rpx;
   border-radius: 50%;
   background: currentColor;
-  opacity: 0;
-}
-
-.syncing {
+  margin-left: 10rpx;
   animation: syncPulse 0.9s ease-in-out infinite;
 }
 
@@ -240,51 +150,111 @@
   }
 }
 
-// 主播信息：标签 + 值一行一项，长值省略
-.infoRow {
+.metrics {
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: $spacing-sm 0;
+  margin: 44rpx 0 36rpx;
+  padding: 36rpx 0;
+  border-top: 1rpx solid $color-divider;
   border-bottom: 1rpx solid $color-divider;
-
-  &:last-child {
-    border-bottom: none;
-  }
 }
 
-.infoRow.pressed {
-  opacity: 0.6;
+.metricItem {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
 }
 
-.infoLabel {
-  flex-shrink: 0;
-  font-size: $font-size-sm;
+.metricMid {
+  border-left: 1rpx solid $color-divider;
+  border-right: 1rpx solid $color-divider;
+}
+
+.metricVal {
+  font-size: 36rpx;
+  font-weight: $font-weight-bold;
+  color: $color-text-primary;
+}
+
+.metricLabel {
+  margin-top: 8rpx;
+  font-size: 22rpx;
   color: $color-text-secondary;
 }
 
-.infoValue {
-  min-width: 0;
-  max-width: 70%;
-  margin-left: $spacing-md;
-  font-size: $font-size-sm;
-  color: $color-text-primary;
-  text-align: right;
-  @include text-ellipsis;
+.roomTitle {
+  display: block;
+  text-align: center;
+  font-size: 28rpx;
+  color: $color-text-secondary;
+  line-height: 1.6;
+  margin-bottom: 24rpx;
 }
 
-.infoAction {
-  font-size: $font-size-sm;
-  font-weight: $font-weight-medium;
-  color: $color-primary;
-}
-
-// 图标 + 文字同行：Text 里不能嵌 Image，外层改 View 后需要 flex 对齐
-.metaItem {
-  display: inline-flex;
+.metaRow {
+  display: flex;
   align-items: center;
+  justify-content: center;
+  font-size: 24rpx;
+  color: $color-text-tertiary;
+  margin-bottom: 48rpx;
 }
 
-.metaIcon {
-  margin-right: 6rpx;
+.metaId {
+  color: $color-text-tertiary;
+}
+
+.metaSep {
+  margin: 0 18rpx;
+}
+
+.metaAction {
+  color: $color-text-secondary;
+  font-weight: $font-weight-medium;
+}
+
+.metaActionPrimary {
+  color: $color-text-primary;
+  font-weight: $font-weight-semibold;
+}
+
+.actions {
+  margin-top: auto;
+  display: flex;
+  flex-direction: column;
+}
+
+.primaryBtn {
+  height: 96rpx;
+  border-radius: $radius-round;
+  background: $color-primary;
+  color: $color-text-white;
+  font-size: 30rpx;
+  font-weight: $font-weight-semibold;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: $shadow-primary-btn;
+}
+
+.secondaryBtn {
+  margin-top: 20rpx;
+  height: 88rpx;
+  border-radius: $radius-round;
+  background: $color-bg-surface;
+  color: $color-text-primary;
+  font-size: 28rpx;
+  font-weight: $font-weight-medium;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.pressed {
+  opacity: 0.78;
+}
+
+.disabled {
+  opacity: 0.55;
 }

@@ -17,6 +17,7 @@ export interface Streamer {
   // 直播中字段
   roomTitle?: string;
   viewerCount?: number;
+  likeCount?: number;
   liveStartTime?: number; // 时间戳
   roomCover?: string;
   roomUrl?: string;

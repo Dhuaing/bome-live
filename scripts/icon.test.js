@@ -51,3 +51,12 @@ test('icons: data URI 前缀正确，解码后与 svg 一致', () => {
   assert.strictEqual(decodeURIComponent(uri.slice(prefix.length)), buildIconSvg('bell', '#FF6B6B', 1.8));
   assert.ok(!/[<>#\s]/.test(uri.slice(prefix.length)), '尖括号/井号/空白必须被编码');
 });
+
+test('icons: 新增 plus / back 图标存在，且全部图标 URI 兼容 CSS url("...") 语法', () => {
+  assert.ok(ICON_PATHS.plus, 'plus 图标必须存在');
+  assert.ok(ICON_PATHS.back, 'back 图标必须存在');
+  for (const name of Object.keys(ICON_PATHS)) {
+    const uri = iconDataUri(name, '#141518', 2.2);
+    assert.ok(!/["()\r\n]/.test(uri), `${name}: data URI 不得含未转义引号/括号/换行`);
+  }
+});
