@@ -25,11 +25,12 @@ const { evaluate, shouldAuditDecision } = require('./_shared/watch-rules')
 const { buildSubsData } = require('./_shared/notify-data')
 const { isDuplicateIncident } = require('./_shared/incidents')
 const { MAX_AUDIT, buildAuditEntry, mergeAuditList } = require('./_shared/audit')
-const { decideCooldownMinutes } = require('./_shared/pacing')
+const { decideCooldownMinutes, computeWaitUntil, resolvePassPlan } = require('./_shared/pacing')
 const { commitEvent } = require('./_shared/quota-ledger')
 const { decideGuardianHeal } = require('./_shared/watchdog')
 const { readDocOrNull } = require('./_shared/state-doc')
 const { mapLimit, withTimeout } = require('./_shared/concurrency')
+const { queryByUniqueId } = require('./_shared/douyin-ssr')
 
 const FOLLOW_COLLECTION = 'follows'
 const STATE_COLLECTION = 'watchState'
@@ -75,11 +76,10 @@ const FAIL_INCIDENT_COOLDOWN_MS = 60 * 60 * 1000
  */
 const ORPHAN_SAMPLE_MAX = 20
 /**
- * 单轮巡检预算：函数 timeout 60s = 35s 预算 + 单查询 15s 硬超时 + 约 10s 收尾
- * （写指标 / 释放锁 / 实例回收）。超预算时剩余主播不查询、未推送的订阅者
- * 不处理，下一轮按旧状态重判续上。
+ * 单轮巡检预算：函数 timeout 60s = 45s 预算（支持轮内 30s 级双扫）+ 收尾 15s 裕量。
+ * 超预算时剩余主播不查询、未推送的订阅者不处理，下一轮按旧状态重判续上。
  */
-const ROUND_BUDGET_MS = 35 * 1000
+const ROUND_BUDGET_MS = 45 * 1000
 /**
  * 主播查询并发度。串行在主播数多时会把单轮拖到超时（实例硬杀 → 丢状态）；
  * 并发过高又容易触发抖音风控。4 路是吞吐与风险的折中。
@@ -330,27 +330,23 @@ async function watchGuardian(now) {
 // ────────────────────────── 状态查询 ──────────────────────────
 
 /**
- * 通过云函数间调用复用 getStreamerStatus（含其 SSR 解析与 90s 缓存）。
- * 巡检查询要最新状态，传 fresh=true 跳过缓存；失败返回 { ok: false, error }，
- * 由调用方决定降级策略。
+ * 进程内直连抓取抖音直播间 SSR 状态（复用 _shared/douyin-ssr 的 30 分钟单飞 Cookie 缓存）。
+ * 相比旧版逐主播 cloud.callFunction('getStreamerStatus')：省去每轮 N 次跨函数 RPC 延迟与调用量，
+ * 单轮 4 主播从 ~4s 压缩到 ~1s，支撑每分钟内 30 秒级双扫。
  */
 async function queryStatus(uniqueId) {
   try {
-    const res = await withTimeout(
-      cloud.callFunction({
-        name: 'getStreamerStatus',
-        data: { uniqueId, fresh: true }
-      }),
+    const info = await withTimeout(
+      queryByUniqueId(uniqueId),
       QUERY_TIMEOUT_MS,
       `查询超时（>${QUERY_TIMEOUT_MS / 1000}s）`
     )
-    const result = res.result
-    if (!result || result.code !== 0 || !result.data) {
-      return { ok: false, error: (result && result.message) || '查询失败：无数据' }
+    if (!info) {
+      return { ok: false, error: '查询失败：无数据' }
     }
-    return { ok: true, info: result.data }
+    return { ok: true, info }
   } catch (e) {
-    return { ok: false, error: e.message || '查询失败：云函数调用异常' }
+    return { ok: false, error: e.message || '查询失败：抓取异常' }
   }
 }
 
@@ -538,9 +534,17 @@ async function handleStreamSuccess(uniqueId, subscribers, info, config, roundSta
       : config.page || 'pages/home/index'
 
     if (!notify) {
-      // 不推送：无副作用，直接落状态
+      // 不推送：状态/标题/场次锚点完全未变时跳过冗余写库（30s 双扫下省 ~90% 无效 DB 写）
       recordAudit('not-pushed', 0)
-      await putStateDoc(docId, { openid, uniqueId, ...next })
+      const unchanged =
+        prev &&
+        prev.status === next.status &&
+        (prev.roomTitle || '') === (next.roomTitle || '') &&
+        (prev.sessionKey || 0) === (next.sessionKey || 0) &&
+        (prev.lastPushAt || 0) === (next.lastPushAt || 0)
+      if (!unchanged) {
+        await putStateDoc(docId, { openid, uniqueId, ...next })
+      }
       continue
     }
 
@@ -622,9 +626,9 @@ exports.main = async () => {
     try {
       const prevPacing = await getStateDoc(PACING_DOC)
       const failStreak = (Number(prevPacing && prevPacing.failStreak) > 0 ? Number(prevPacing.failStreak) : 0) + 1
-      const cooldownMs = decideCooldownMinutes({ anyLiving: false, anyFailed: true, failStreak }, config.pacing) * 60 * 1000
+      const cooldownMinutes = decideCooldownMinutes({ anyLiving: false, anyFailed: true, failStreak }, config.pacing)
       await putStateDoc(PACING_DOC, {
-        waitUntil: Date.now() + cooldownMs,
+        waitUntil: computeWaitUntil(roundStartedAt, cooldownMinutes),
         lastRoundAt: Date.now(),
         mode: 'error-backoff',
         failStreak
@@ -726,9 +730,9 @@ async function inspectStreamers(byStreamer, config, roundStartedAt, deadline, au
 }
 
 /** 落本轮结果：日志 + 下一轮冷却 + 运行指标 */
-async function finishRound({ config, roundStartedAt, followsCount, byStreamer, orphans, pacing, stats, auditEntries, incidentEntries }) {
+async function finishRound({ config, roundStartedAt, followsCount, byStreamer, orphans, pacing, stats, passesRun, auditEntries, incidentEntries }) {
   console.log(
-    `[watchLive] 本轮完成：主播 ${byStreamer.size} 个 / 用户记录 ${followsCount} 条，推送 ${stats.pushed} 条（roundAt=${roundStartedAt}）`
+    `[watchLive] 本轮完成：主播 ${byStreamer.size} 个 / 用户记录 ${followsCount} 条，扫 ${passesRun} 轮，推送 ${stats.pushed} 条（roundAt=${roundStartedAt}）`
   )
 
   // 连败轮数计数：任何一轮没有失败就清零；持续失败时指数退避由 pacing 纯函数处理
@@ -740,16 +744,16 @@ async function finishRound({ config, roundStartedAt, followsCount, byStreamer, o
   )
   let mode = stats.failedStreams > 0 ? 'fail-backoff' : (stats.livingStreams > 0 ? 'active' : 'idle')
 
-  // 预算用尽 ≠ 空闲：按 active 节奏尽快续扫剩余主播，
-  // 否则 idle 的 2 分钟冷却会把「还没查完」拖成漏检。
+  // 预算用尽 ≠ 空闲：按 active 节奏尽快续扫剩余主播
   if (stats.skippedStreamers > 0 && stats.failedStreams === 0) {
     const resumeMinutes = Math.max(1, Number(config.pacing && config.pacing.activeMinutes) || 1)
     cooldownMinutes = Math.min(cooldownMinutes, resumeMinutes)
     mode = 'deadline-truncated'
   }
 
+  // 用 computeWaitUntil 锚定 roundStartedAt（<=1 写 0，>1 扣 15s 抖动裕量，防坑 #40 跳轮漂移）
   await putStateDoc(PACING_DOC, {
-    waitUntil: Date.now() + cooldownMinutes * 60 * 1000,
+    waitUntil: computeWaitUntil(roundStartedAt, cooldownMinutes),
     lastRoundAt: Date.now(),
     mode,
     failStreak
@@ -762,6 +766,7 @@ async function finishRound({ config, roundStartedAt, followsCount, byStreamer, o
     pushed: stats.pushed,
     failedStreams: stats.failedStreams,
     livingStreams: stats.livingStreams,
+    passesRun,
     // 本轮因预算用尽未巡检的主播数（>0 说明需要扩并发/拆轮）
     skippedStreamers: stats.skippedStreamers,
     // 无主关注自检（坑 #9 同类）：>0 时需要人工介入重绑/清理
@@ -828,9 +833,9 @@ async function runRound(config, roundStartedAt) {
   const follows = await listAllFollows()
   if (follows.length === 0) {
     // 空名单也进入冷却，空转每分钟查询集合没意义
-    const cooldownMs = decideCooldownMinutes({ anyLiving: false, anyFailed: false }, config.pacing) * 60 * 1000
+    const cooldownMinutes = decideCooldownMinutes({ anyLiving: false, anyFailed: false }, config.pacing)
     await putStateDoc(PACING_DOC, {
-      waitUntil: roundStartedAt + cooldownMs,
+      waitUntil: computeWaitUntil(roundStartedAt, cooldownMinutes),
       lastRoundAt: roundStartedAt,
       mode: 'idle-empty'
     })
@@ -841,10 +846,27 @@ async function runRound(config, roundStartedAt) {
   const { byStreamer, orphans } = groupFollows(follows)
   if (orphans.length > 0) await recordOrphans(orphans)
 
-  // ── 4) 查询 + 判定（有限并发 + 轮级 deadline） ──
+  // ── 4) 查询 + 判定（有限并发 + 受控轮内 30s 双扫） ──
   const auditEntries = []
   const incidentEntries = []
+  const passPlan = resolvePassPlan(config.pacing, byStreamer.size)
+  let passesRun = 1
   const stats = await inspectStreamers(byStreamer, config, roundStartedAt, deadline, auditEntries, incidentEntries)
+
+  // 仅当第 1 扫全成功且剩余预算充裕时，等待到 passIntervalSec（~28s）后补做第 2 扫，
+  // 把开播通知平均延迟从分钟级压到 ~15 秒（上限 30 秒），且不增加云函数调用次数。
+  if (passPlan.passes > 1 && stats.failedStreams === 0 && stats.skippedStreamers === 0) {
+    const waitMs = roundStartedAt + passPlan.intervalMs - Date.now()
+    if (waitMs > 0 && Date.now() + waitMs + 10000 < deadline) {
+      await new Promise((resolve) => setTimeout(resolve, waitMs))
+      passesRun = 2
+      const pass2 = await inspectStreamers(byStreamer, config, roundStartedAt, deadline, auditEntries, incidentEntries)
+      stats.pushed += pass2.pushed
+      stats.failedStreams += pass2.failedStreams
+      stats.livingStreams = pass2.livingStreams
+      stats.skippedStreamers += pass2.skippedStreamers
+    }
+  }
 
   // ── 5) 落结果并自我调优 ──
   return finishRound({
@@ -855,6 +877,7 @@ async function runRound(config, roundStartedAt) {
     orphans,
     pacing,
     stats,
+    passesRun,
     auditEntries,
     incidentEntries
   })

@@ -9,8 +9,10 @@
     "note": "thing4"
   },
   "pacing": {
-    "idleMinutes": 2,
+    "idleMinutes": 1,
     "failMinutes": 2,
-    "activeMinutes": 1
+    "activeMinutes": 1,
+    "passesPerMinute": 2,
+    "passIntervalSec": 28
   }
 }

@@ -1,6 +1,11 @@
 const { test } = require('node:test');
 const assert = require('node:assert');
-const { decideCooldownMinutes } = require('../cloudfunctions/_shared/pacing');
+const {
+  decideCooldownMinutes,
+  computeWaitUntil,
+  resolvePassPlan,
+  COOLDOWN_JITTER_MARGIN_MS
+} = require('../cloudfunctions/_shared/pacing');
 
 test('pacing：有主播在播 → 分钟级（activeMinutes）', () => {
   assert.strictEqual(decideCooldownMinutes({ anyLiving: true, anyFailed: false }, {}), 1);
@@ -56,4 +61,41 @@ test('pacing：连续失败指数退避（自愈策略：抖动仅多等一分�
   assert.strictEqual(decideCooldownMinutes({ anyLiving: false, anyFailed: true, failStreak: 0 }, {}), 2);
   // failStreak 缺省不影响旧语义（failMinutes 兜底）
   assert.strictEqual(decideCooldownMinutes({ anyLiving: false, anyFailed: true }, {}), 2);
+});
+
+test('computeWaitUntil：<=1 分钟归 0 不误跳下一轮；>1 分钟锚定 roundStartedAt 并扣 15s 抖动裕量', () => {
+  const start = 1_700_000_000_000;
+  // 坑 #40 回归保护：cooldown=1 时必须返回 0，防止 4s 耗时把 15:01:00 跳成 15:02:00
+  assert.strictEqual(computeWaitUntil(start, 1), 0);
+  assert.strictEqual(computeWaitUntil(start, 0), 0);
+  assert.strictEqual(computeWaitUntil(start, NaN), 0);
+  // 2 分钟退避：必须落到 start + 2min - 15s，确保第 2 分钟整点（+120s）不会被多跳成 3 分钟
+  const wu2 = computeWaitUntil(start, 2);
+  assert.strictEqual(wu2, start + 2 * 60 * 1000 - COOLDOWN_JITTER_MARGIN_MS);
+  assert.ok(wu2 < start + 2 * 60 * 1000);
+  assert.ok(wu2 > start + 60 * 1000);
+});
+
+test('resolvePassPlan：正常配置启用轮内双扫，主播数超上限或坏值自动安全降级', () => {
+  // 默认单扫
+  assert.deepStrictEqual(resolvePassPlan({}, 4), { passes: 1, intervalMs: 28000 });
+  // 正常双扫
+  assert.deepStrictEqual(
+    resolvePassPlan({ passesPerMinute: 2, passIntervalSec: 28 }, 4),
+    { passes: 2, intervalMs: 28000 }
+  );
+  // 超过默认上限 15 主播自动降为单扫，防止挤占 60s 函数超时
+  assert.deepStrictEqual(
+    resolvePassPlan({ passesPerMinute: 2, passIntervalSec: 25 }, 16),
+    { passes: 1, intervalMs: 25000 }
+  );
+  // 0 主播不双扫；非法间隔/过大 passes 安全收敛
+  assert.deepStrictEqual(resolvePassPlan({ passesPerMinute: 9, passIntervalSec: 5 }, 3), {
+    passes: 2,
+    intervalMs: 28000
+  });
+  assert.deepStrictEqual(resolvePassPlan({ passesPerMinute: 2, passIntervalSec: 30 }, 0), {
+    passes: 1,
+    intervalMs: 30000
+  });
 });
