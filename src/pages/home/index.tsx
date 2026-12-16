@@ -3,10 +3,11 @@ import { View, Text, Image, Input } from '@tarojs/components';
 import Taro, { useDidShow, usePullDownRefresh, useShareAppMessage, useShareTimeline } from '@tarojs/taro';
 import classnames from 'classnames';
 import type { Streamer } from '@/types/streamer';
-import { formatCount } from '@/utils/time';
+import { formatCount, formatLastLive } from '@/utils/time';
 import { getNavBarMetrics } from '@/utils/navBar';
-import { normalizeUniqueId, isValidUniqueId, resolveRoomUrl } from '@/utils/followRecord';
-import { describeQuota, quotaProgress } from '@/utils/quota';
+import { resolveRoomUrl } from '@/utils/followRecord';
+import { parseDouyinInput, detectClipboardDouyin, type ParsedDouyinInput } from '@/utils/douyinShare';
+import { describeQuota, isLowQuota, quotaProgress } from '@/utils/quota';
 import { SUBS_TEMPLATE_ID } from '@/constants/notify';
 import { useStreamerStore } from '@/store/streamer';
 import { useFollowsWithStatus } from '@/hooks/useFollowsWithStatus';
@@ -41,11 +42,15 @@ const HomePage: React.FC = () => {
   const [adding, setAdding] = useState(false);
   const [notifyBusy, setNotifyBusy] = useState(false);
   const [failedImgs, setFailedImgs] = useState<Record<string, boolean>>({});
+  const [clipHint, setClipHint] = useState<Exclude<ParsedDouyinInput, { kind: 'invalid' }> | null>(null);
+  const [topupPrompt, setTopupPrompt] = useState<'notify' | 'low' | null>(null);
   const aliveRef = useRef(true);
   const quotaSeq = useRef(0);
   const healthSeq = useRef(0);
   const addingRef = useRef(false);
   const notifyBusyRef = useRef(false);
+  const dismissedClipRef = useRef('');
+  const notifyPromptShownRef = useRef(false);
 
   useEffect(() => {
     aliveRef.current = true;
@@ -65,6 +70,7 @@ const HomePage: React.FC = () => {
   const healthInfo = healthBadge(health);
   const quotaView = describeQuota(quota);
   const quotaDisplay = quota && Number.isFinite(quota.quota) && quota.quota > 0 ? Math.floor(quota.quota) : 0;
+  const lowQuota = canNotify && isLowQuota(quota);
 
   const refreshHealth = async () => {
     const seq = ++healthSeq.current;
@@ -101,7 +107,23 @@ const HomePage: React.FC = () => {
   useDidShow(() => {
     refresh();
     refreshHealth();
-    if (canNotify) refreshQuota();
+    if (canNotify) {
+      refreshQuota();
+      // 从微信订阅消息卡片点进小程序（scene 1014 / 1107）时，展示轻量顺手 +1 续攒条
+      if (!notifyPromptShownRef.current) {
+        try {
+          const opts = typeof Taro.getEnterOptionsSync === 'function' ? Taro.getEnterOptionsSync() : null;
+          const scene = Number(opts?.scene || 0);
+          const fromNotify = scene === 1014 || scene === 1107 || opts?.query?.from === 'notify';
+          if (fromNotify) {
+            notifyPromptShownRef.current = true;
+            setTopupPrompt('notify');
+          }
+        } catch {
+          // ignore unsupported runtime
+        }
+      }
+    }
   });
 
   useShareAppMessage(() => ({
@@ -119,7 +141,10 @@ const HomePage: React.FC = () => {
     if (roomUrl) {
       Taro.setClipboardData({
         data: roomUrl,
-        success: () => Taro.showToast({ title: '直播间链接已复制', icon: 'success' })
+        success: () => {
+          Taro.showToast({ title: '直播间链接已复制', icon: 'success' });
+          if (lowQuota) setTopupPrompt('low');
+        }
       });
       return;
     }
@@ -156,43 +181,97 @@ const HomePage: React.FC = () => {
     setNotifyBusy(true);
     try {
       const result = await requestLiveNotifyPermission();
-      if (result === 'accepted') await refreshQuota();
+      if (result === 'accepted') {
+        await refreshQuota();
+        if (aliveRef.current) setTopupPrompt(null);
+      }
     } finally {
       notifyBusyRef.current = false;
       if (aliveRef.current) setNotifyBusy(false);
     }
   };
 
-  const handleAdd = async () => {
+  const openSheet = () => {
+    setSheetOpen(true);
+    Taro.getClipboardData({
+      success: (res) => {
+        if (!aliveRef.current) return;
+        const raw = String(res?.data || '').trim();
+        if (!raw || raw === dismissedClipRef.current) {
+          setClipHint(null);
+          return;
+        }
+        const detected = detectClipboardDouyin(raw);
+        if (detected.kind === 'invalid') {
+          setClipHint(null);
+          return;
+        }
+        if (detected.kind === 'uniqueId' && isFollowed(detected.uniqueId)) {
+          setClipHint(null);
+          return;
+        }
+        setClipHint(detected);
+      },
+      fail: () => {
+        if (aliveRef.current) setClipHint(null);
+      }
+    });
+  };
+
+  const dismissClip = (rawText: string) => {
+    dismissedClipRef.current = rawText;
+    setClipHint(null);
+  };
+
+  const handleAdd = async (overrideText?: string) => {
     if (addingRef.current || adding) return;
-    const uniqueId = normalizeUniqueId(input);
-    if (!isValidUniqueId(uniqueId)) {
-      Taro.showToast({ title: '请输入抖音号或直播间链接', icon: 'none' });
+    const raw = typeof overrideText === 'string' ? overrideText : input;
+    const parsed = parseDouyinInput(raw);
+    if (parsed.kind === 'invalid') {
+      Taro.showToast({ title: '请输入抖音号或粘贴抖音分享链接', icon: 'none' });
       return;
     }
-    if (isFollowed(uniqueId)) {
+    if (parsed.kind === 'uniqueId' && isFollowed(parsed.uniqueId)) {
       Taro.showToast({ title: '已经关注过了', icon: 'none' });
       return;
     }
     addingRef.current = true;
     setAdding(true);
     try {
-      const info = await getStreamerStatus({ uniqueId });
+      const info =
+        parsed.kind === 'shareUrl'
+          ? await getStreamerStatus({ shareText: parsed.url })
+          : await getStreamerStatus({ uniqueId: parsed.uniqueId });
+      const resolvedId = info.uniqueId || (parsed.kind === 'uniqueId' ? parsed.uniqueId : '');
+      if (!resolvedId) {
+        Taro.showToast({ title: '未能识别主播抖音号', icon: 'none' });
+        return;
+      }
+      if (isFollowed(resolvedId)) {
+        if (aliveRef.current) {
+          dismissedClipRef.current = parsed.rawText;
+          setClipHint(null);
+        }
+        Taro.showToast({ title: '已经关注过了', icon: 'none' });
+        return;
+      }
       const ok = await toggleFollow({
-        uniqueId,
-        name: info.nickname || uniqueId,
+        uniqueId: resolvedId,
+        name: info.nickname || resolvedId,
         avatar: info.avatar,
         roomUrl: info.roomUrl
       });
       if (!ok) return;
-      setStatus(uniqueId, info);
+      setStatus(resolvedId, info);
       if (aliveRef.current) {
+        dismissedClipRef.current = parsed.rawText;
+        setClipHint(null);
         setInput('');
         setSheetOpen(false);
       }
       Taro.showToast({ title: '关注成功', icon: 'success' });
     } catch (e: any) {
-      Taro.showToast({ title: e?.message || '添加失败，请检查抖音号', icon: 'none' });
+      Taro.showToast({ title: e?.message || '添加失败，请检查抖音号或链接', icon: 'none' });
     } finally {
       addingRef.current = false;
       if (aliveRef.current) setAdding(false);
@@ -210,13 +289,16 @@ const HomePage: React.FC = () => {
       </View>
       {canNotify && (
         <View
-          className={styles.quotaPill}
+          className={classnames(styles.quotaPill, lowQuota && styles.quotaPillLow)}
           hoverClass={styles.pressed}
           hoverStayTime={80}
-          onClick={() => setSheetOpen(true)}
+          onClick={openSheet}
         >
-          <Icon name="bell" size={26} color="#666B76" />
-          <Text className={styles.quotaPillNum}>{quota ? quotaDisplay : '—'}</Text>
+          {lowQuota && <View className={styles.quotaWarnDot} />}
+          <Icon name="bell" size={26} color={lowQuota ? '#D97706' : '#666B76'} />
+          <Text className={classnames(styles.quotaPillNum, lowQuota && styles.quotaPillNumLow)}>
+            {quota ? quotaDisplay : '—'}
+          </Text>
         </View>
       )}
     </View>
@@ -225,6 +307,34 @@ const HomePage: React.FC = () => {
   return (
     <View className={styles.page} style={{ paddingTop: `${nav.safeTop}px` }}>
       {renderHeader()}
+
+      {/* 顺手 +1 续攒轻提示条（从通知卡片进入或低额度复制直播间后出现，克制不打扰） */}
+      {canNotify && topupPrompt && (
+        <View className={styles.whisperBar}>
+          <View className={styles.whisperDot} />
+          <Text className={styles.whisperText}>
+            {topupPrompt === 'notify'
+              ? '刚收到开播提醒？顺手 +1 续攒下次提醒'
+              : `剩余 ${quotaDisplay} 次提醒，顺手 +1 补攒防漏看`}
+          </Text>
+          <View
+            className={classnames(styles.whisperBtn, notifyBusy && styles.disabled)}
+            hoverClass={styles.pressed}
+            hoverStayTime={80}
+            onClick={handleEarnQuota}
+          >
+            <Text>{notifyBusy ? '…' : '+1 续攒'}</Text>
+          </View>
+          <View
+            className={styles.whisperClose}
+            hoverClass={styles.pressed}
+            hoverStayTime={80}
+            onClick={() => setTopupPrompt(null)}
+          >
+            <Icon name="x" size={20} color="#9BA1AE" strokeWidth={2.5} />
+          </View>
+        </View>
+      )}
 
       {loading && list.length === 0 ? (
         <View className={styles.skeletonWrap}>
@@ -241,7 +351,7 @@ const HomePage: React.FC = () => {
             className={styles.primaryPillBtn}
             hoverClass={styles.pressed}
             hoverStayTime={80}
-            onClick={() => setSheetOpen(true)}
+            onClick={openSheet}
           >
             <Text>添加第一位主播</Text>
           </View>
@@ -333,33 +443,39 @@ const HomePage: React.FC = () => {
             </View>
           )}
 
-          {/* 未开播区：Things 3 极简清单行，直接呼吸在纯白画布上 */}
+          {/* 未开播区：Things 3 极简清单行，按最近开播时间倒序呼吸在纯白画布上 */}
           {offline.length > 0 && (
             <View className={styles.offlineList}>
-              {offline.map((s, idx) => (
-                <View
-                  key={s.uniqueId || s.id}
-                  className={classnames(styles.offlineRow, idx > 0 && styles.offlineRowBorder)}
-                  hoverClass={styles.rowPressed}
-                  hoverStayTime={80}
-                  onClick={() => handleViewDetail(s)}
-                >
-                  {s.avatar && !failedImgs[s.avatar] ? (
-                    <Image
-                      className={styles.rowAvatar}
-                      src={s.avatar}
-                      mode="aspectFill"
-                      onError={() => markImgFailed(s.avatar)}
-                    />
-                  ) : (
-                    <View className={styles.rowAvatarFallback}>
-                      <Text>{(s.name || '?').slice(0, 1)}</Text>
+              {offline.map((s, idx) => {
+                const lastLiveLabel = formatLastLive(s.lastLiveTime || 0);
+                return (
+                  <View
+                    key={s.uniqueId || s.id}
+                    className={classnames(styles.offlineRow, idx > 0 && styles.offlineRowBorder)}
+                    hoverClass={styles.rowPressed}
+                    hoverStayTime={80}
+                    onClick={() => handleViewDetail(s)}
+                  >
+                    {s.avatar && !failedImgs[s.avatar] ? (
+                      <Image
+                        className={styles.rowAvatar}
+                        src={s.avatar}
+                        mode="aspectFill"
+                        onError={() => markImgFailed(s.avatar)}
+                      />
+                    ) : (
+                      <View className={styles.rowAvatarFallback}>
+                        <Text>{(s.name || '?').slice(0, 1)}</Text>
+                      </View>
+                    )}
+                    <View className={styles.rowTextWrap}>
+                      <Text className={styles.rowName}>{s.name}</Text>
+                      {lastLiveLabel ? <Text className={styles.rowSub}>{lastLiveLabel}</Text> : null}
                     </View>
-                  )}
-                  <Text className={styles.rowName}>{s.name}</Text>
-                  <Text className={styles.offlineTag}>未开播</Text>
-                </View>
-              ))}
+                    <Text className={styles.offlineTag}>未开播</Text>
+                  </View>
+                );
+              })}
             </View>
           )}
         </View>
@@ -370,7 +486,7 @@ const HomePage: React.FC = () => {
         className={styles.fab}
         hoverClass={styles.fabPressed}
         hoverStayTime={80}
-        onClick={() => setSheetOpen(true)}
+        onClick={openSheet}
       >
         <Icon name="plus" size={40} color="#FFFFFF" strokeWidth={2.2} />
       </View>
@@ -383,22 +499,44 @@ const HomePage: React.FC = () => {
             <View className={styles.sheetAddRow}>
               <Input
                 className={styles.sheetInput}
-                placeholder="输入抖音号或粘贴直播间链接"
+                placeholder="输入抖音号或粘贴抖音分享链接"
                 value={input}
                 onInput={(e) => setInput(e.detail.value)}
                 confirmType="done"
                 adjustPosition
-                onConfirm={handleAdd}
+                onConfirm={() => handleAdd()}
               />
               <View
                 className={classnames(styles.sheetAddBtn, adding && styles.disabled)}
                 hoverClass={styles.pressed}
                 hoverStayTime={80}
-                onClick={adding ? undefined : handleAdd}
+                onClick={adding ? undefined : () => handleAdd()}
               >
-                <Text>{adding ? '添加中' : '添加'}</Text>
+                <Text>{adding ? '解析中' : '添加'}</Text>
               </View>
             </View>
+
+            {clipHint && (
+              <View className={styles.clipPill}>
+                <View
+                  className={styles.clipMain}
+                  hoverClass={styles.pressed}
+                  hoverStayTime={80}
+                  onClick={adding ? undefined : () => handleAdd(clipHint.rawText)}
+                >
+                  <Text className={styles.clipText}>剪贴板：{clipHint.label}</Text>
+                  <Text className={styles.clipAction}>{adding ? '解析中…' : '一键添加'}</Text>
+                </View>
+                <View
+                  className={styles.clipClose}
+                  hoverClass={styles.pressed}
+                  hoverStayTime={80}
+                  onClick={() => dismissClip(clipHint.rawText)}
+                >
+                  <Icon name="x" size={20} color="#9BA1AE" strokeWidth={2.5} />
+                </View>
+              </View>
+            )}
 
             {canNotify && (
               <View className={styles.sheetQuotaBox}>
@@ -407,7 +545,9 @@ const HomePage: React.FC = () => {
                     <Text className={styles.sheetQuotaTitle}>
                       剩余 {quota ? quotaDisplay : '—'} 次提醒
                     </Text>
-                    <Text className={styles.sheetQuotaHint}>{quotaView.hint}</Text>
+                    <Text className={classnames(styles.sheetQuotaHint, lowQuota && styles.sheetQuotaHintLow)}>
+                      {lowQuota ? '额度偏低，建议先 +1 续攒防漏看' : quotaView.hint}
+                    </Text>
                   </View>
                   <View
                     className={classnames(styles.sheetEarnBtn, notifyBusy && styles.disabled)}
@@ -420,7 +560,7 @@ const HomePage: React.FC = () => {
                 </View>
                 <View className={styles.sheetTrack}>
                   <View
-                    className={styles.sheetFill}
+                    className={classnames(styles.sheetFill, lowQuota && styles.sheetFillWarn)}
                     style={{ width: `${Math.round(quotaProgress(quota) * 100)}%` }}
                   />
                 </View>

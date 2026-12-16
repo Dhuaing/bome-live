@@ -33,6 +33,19 @@ export function describeQuota(q: QuotaLike | null | undefined): QuotaDisplay {
 /** 进度条满格对应的条数：只是视觉刻度，不是额度上限 */
 export const QUOTA_BAR_CAP = 5;
 
+/** 低额度温和预警阈值：剩余 <= 2 条时提醒顺手补攒 */
+export const LOW_QUOTA_THRESHOLD = 2;
+
+/**
+ * 是否处于低额度状态。
+ * 仅在账本已拉取到（非 null/undefined）时生效，避免加载中或断网时误闪预警。
+ */
+export function isLowQuota(q: QuotaLike | null | undefined): boolean {
+  if (!q) return false;
+  const quota = Number.isFinite(q.quota) && q.quota > 0 ? Math.floor(q.quota) : 0;
+  return quota <= LOW_QUOTA_THRESHOLD;
+}
+
 /**
  * 额度进度 0~1（与 describeQuota 同一判据：非法值/负数按 0，宁虚低不虚高）。
  * 超过 cap 时满格。

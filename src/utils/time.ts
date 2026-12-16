@@ -74,3 +74,37 @@ export const formatDateTime = (timestamp: number): string => {
   const pad = (n: number) => n.toString().padStart(2, '0');
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
 };
+
+const BJ_OFFSET_MS = 8 * 3600 * 1000;
+const DAY_MS = 24 * 3600 * 1000;
+
+/**
+ * 格式化离线主播的「最近开播时间」（按北京时间 +8 渲染，避免 UTC 宿主机/测试环境漂移）。
+ * 例如：今天 20:15 播过 / 昨天 21:30 播过 / 3天前 播过 / 12月5日 播过。
+ * 缺失、非法或异常未来时间戳返回空串。
+ */
+export const formatLastLive = (timestamp: number, now: number = Date.now()): string => {
+  if (!Number.isFinite(timestamp) || timestamp <= 0 || !Number.isFinite(now)) {
+    return '';
+  }
+  if (timestamp > now + 5 * 60 * 1000) {
+    return '';
+  }
+  const target = new Date(timestamp + BJ_OFFSET_MS);
+  const current = new Date(now + BJ_OFFSET_MS);
+  const targetDay = Math.floor((timestamp + BJ_OFFSET_MS) / DAY_MS);
+  const currentDay = Math.floor((now + BJ_OFFSET_MS) / DAY_MS);
+  const dayDiff = Math.max(0, currentDay - targetDay);
+  const pad = (n: number) => String(n).padStart(2, '0');
+  const hm = `${pad(target.getUTCHours())}:${pad(target.getUTCMinutes())}`;
+
+  if (dayDiff === 0) return `今天 ${hm} 播过`;
+  if (dayDiff === 1) return `昨天 ${hm} 播过`;
+  if (dayDiff < 7) return `${dayDiff}天前 播过`;
+  const m = target.getUTCMonth() + 1;
+  const d = target.getUTCDate();
+  if (target.getUTCFullYear() === current.getUTCFullYear()) {
+    return `${m}月${d}日 播过`;
+  }
+  return `${target.getUTCFullYear()}年${m}月${d}日 播过`;
+};

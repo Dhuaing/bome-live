@@ -79,11 +79,84 @@
   background: $color-bg-surface;
 }
 
+.quotaPillLow {
+  background: #fffbeb;
+  border: 1rpx solid rgba(245, 158, 11, 0.28);
+}
+
+.quotaWarnDot {
+  width: 12rpx;
+  height: 12rpx;
+  border-radius: 50%;
+  background: $color-warning;
+  margin-right: 10rpx;
+  box-shadow: 0 0 0 5rpx rgba(245, 158, 11, 0.18);
+  flex-shrink: 0;
+}
+
 .quotaPillNum {
   margin-left: 10rpx;
   font-size: 24rpx;
   font-weight: $font-weight-semibold;
   color: $color-text-primary;
+}
+
+.quotaPillNumLow {
+  color: #b45309;
+}
+
+.whisperBar {
+  display: flex;
+  align-items: center;
+  padding: 18rpx 20rpx 18rpx 24rpx;
+  margin-top: -16rpx;
+  margin-bottom: 32rpx;
+  border-radius: 28rpx;
+  background: #fffbeb;
+  border: 1rpx solid rgba(245, 158, 11, 0.24);
+}
+
+.whisperDot {
+  width: 12rpx;
+  height: 12rpx;
+  border-radius: 50%;
+  background: $color-warning;
+  margin-right: 14rpx;
+  flex-shrink: 0;
+}
+
+.whisperText {
+  flex: 1;
+  min-width: 0;
+  font-size: 24rpx;
+  color: #92400e;
+  font-weight: $font-weight-medium;
+  @include text-ellipsis;
+}
+
+.whisperBtn {
+  flex-shrink: 0;
+  height: 52rpx;
+  padding: 0 22rpx;
+  margin-left: 14rpx;
+  border-radius: $radius-round;
+  background: $color-primary;
+  color: $color-text-white;
+  font-size: 22rpx;
+  font-weight: $font-weight-semibold;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.whisperClose {
+  flex-shrink: 0;
+  width: 44rpx;
+  height: 44rpx;
+  margin-left: 8rpx;
+  display: flex;
+  align-items: center;
+  justify-content: center;
 }
 
 .skeletonWrap {
@@ -341,13 +414,25 @@
   justify-content: center;
 }
 
-.rowName {
+.rowTextWrap {
   flex: 1;
   min-width: 0;
   margin: 0 24rpx;
+  display: flex;
+  flex-direction: column;
+}
+
+.rowName {
   font-size: 30rpx;
   font-weight: $font-weight-medium;
   color: $color-text-primary;
+  @include text-ellipsis;
+}
+
+.rowSub {
+  margin-top: 4rpx;
+  font-size: 22rpx;
+  color: $color-text-tertiary;
   @include text-ellipsis;
 }
 
@@ -447,6 +532,51 @@
   justify-content: center;
 }
 
+.clipPill {
+  display: flex;
+  align-items: center;
+  padding: 16rpx 16rpx 16rpx 24rpx;
+  margin-top: -10rpx;
+  margin-bottom: 24rpx;
+  border-radius: 26rpx;
+  background: $color-bg-surface-soft;
+  border: 1rpx solid $color-border;
+}
+
+.clipMain {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.clipText {
+  flex: 1;
+  min-width: 0;
+  font-size: 24rpx;
+  color: $color-text-secondary;
+  margin-right: 16rpx;
+  @include text-ellipsis;
+}
+
+.clipAction {
+  flex-shrink: 0;
+  font-size: 24rpx;
+  font-weight: $font-weight-semibold;
+  color: $color-text-primary;
+}
+
+.clipClose {
+  flex-shrink: 0;
+  width: 44rpx;
+  height: 44rpx;
+  margin-left: 10rpx;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
 .sheetQuotaBox {
   background: $color-bg-surface;
   border-radius: 34rpx;
@@ -472,6 +602,10 @@
   margin-top: 4rpx;
   font-size: 22rpx;
   color: $color-text-secondary;
+}
+
+.sheetQuotaHintLow {
+  color: #b45309;
 }
 
 .sheetEarnBtn {
@@ -501,6 +635,10 @@
   border-radius: $radius-round;
   background: $color-primary;
   transition: width $transition-base;
+}
+
+.sheetFillWarn {
+  background: $color-warning;
 }
 
 .pressed {

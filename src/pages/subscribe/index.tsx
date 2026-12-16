@@ -6,10 +6,10 @@ import type { Streamer } from '@/types/streamer';
 import { useStreamerStore } from '@/store/streamer';
 import { getStreamerStatus } from '@/services/streamer';
 import { useFollowsWithStatus } from '@/hooks/useFollowsWithStatus';
-import { normalizeUniqueId, isValidUniqueId } from '@/utils/followRecord';
+import { parseDouyinInput, detectClipboardDouyin, type ParsedDouyinInput } from '@/utils/douyinShare';
 import { requestLiveNotifyPermission } from '@/services/subscribeNotify';
 import { getQuota, type QuotaInfo } from '@/services/notifyQuota';
-import { describeQuota, quotaProgress } from '@/utils/quota';
+import { describeQuota, isLowQuota, quotaProgress } from '@/utils/quota';
 import { formatCount } from '@/utils/time';
 import { getNavBarMetrics } from '@/utils/navBar';
 import { SUBS_TEMPLATE_ID } from '@/constants/notify';
@@ -27,17 +27,21 @@ const SubscribePage: React.FC = () => {
   const [notifyBusy, setNotifyBusy] = useState(false);
   const [quota, setQuota] = useState<QuotaInfo | null>(null);
   const [failedAvatars, setFailedAvatars] = useState<Record<string, boolean>>({});
+  const [clipHint, setClipHint] = useState<Exclude<ParsedDouyinInput, { kind: 'invalid' }> | null>(null);
   const { list, setStatus, loading } = useFollowsWithStatus();
 
   const livingCount = list.filter((s) => s.status === 'living').length;
   const canNotify = SUBS_TEMPLATE_ID !== '';
   const quotaView = describeQuota(quota);
   const quotaDisplay = quota && Number.isFinite(quota.quota) && quota.quota > 0 ? Math.floor(quota.quota) : 0;
+  const lowQuota = canNotify && isLowQuota(quota);
 
   const aliveRef = useRef(true);
   const quotaSeq = useRef(0);
   const addingRef = useRef(false);
   const notifyBusyRef = useRef(false);
+  const clipCheckedRef = useRef(false);
+  const dismissedClipRef = useRef('');
 
   const markAvatarFailed = (url?: string) => {
     if (!url) return;
@@ -70,43 +74,92 @@ const SubscribePage: React.FC = () => {
   }, []);
 
   useDidShow(() => {
+    clipCheckedRef.current = false;
     if (canNotify) refreshQuota();
   });
 
-  const validateInput = (raw: string): string => {
-    const uniqueId = normalizeUniqueId(raw);
-    if (!isValidUniqueId(uniqueId)) {
-      Taro.showToast({ title: '请输入抖音号或直播间链接', icon: 'none' });
-      return '';
-    }
-    if (isFollowed(uniqueId)) {
-      Taro.showToast({ title: '已经关注过了', icon: 'none' });
-      return '';
-    }
-    return uniqueId;
+  const checkClipboardOnce = () => {
+    if (clipCheckedRef.current) return;
+    clipCheckedRef.current = true;
+    Taro.getClipboardData({
+      success: (res) => {
+        if (!aliveRef.current) return;
+        const raw = String(res?.data || '').trim();
+        if (!raw || raw === dismissedClipRef.current) {
+          setClipHint(null);
+          return;
+        }
+        const detected = detectClipboardDouyin(raw);
+        if (detected.kind === 'invalid') {
+          setClipHint(null);
+          return;
+        }
+        if (detected.kind === 'uniqueId' && isFollowed(detected.uniqueId)) {
+          setClipHint(null);
+          return;
+        }
+        setClipHint(detected);
+      },
+      fail: () => {
+        if (aliveRef.current) setClipHint(null);
+      }
+    });
   };
 
-  const handleAdd = async () => {
+  const dismissClip = (rawText: string) => {
+    dismissedClipRef.current = rawText;
+    setClipHint(null);
+  };
+
+  const handleAdd = async (overrideText?: string) => {
     if (addingRef.current || adding) return;
-    const uniqueId = validateInput(input);
-    if (!uniqueId) return;
+    const raw = typeof overrideText === 'string' ? overrideText : input;
+    const parsed = parseDouyinInput(raw);
+    if (parsed.kind === 'invalid') {
+      Taro.showToast({ title: '请输入抖音号或粘贴抖音分享链接', icon: 'none' });
+      return;
+    }
+    if (parsed.kind === 'uniqueId' && isFollowed(parsed.uniqueId)) {
+      Taro.showToast({ title: '已经关注过了', icon: 'none' });
+      return;
+    }
 
     addingRef.current = true;
     setAdding(true);
     try {
-      const info = await getStreamerStatus({ uniqueId });
+      const info =
+        parsed.kind === 'shareUrl'
+          ? await getStreamerStatus({ shareText: parsed.url })
+          : await getStreamerStatus({ uniqueId: parsed.uniqueId });
+      const resolvedId = info.uniqueId || (parsed.kind === 'uniqueId' ? parsed.uniqueId : '');
+      if (!resolvedId) {
+        Taro.showToast({ title: '未能识别主播抖音号', icon: 'none' });
+        return;
+      }
+      if (isFollowed(resolvedId)) {
+        if (aliveRef.current) {
+          dismissedClipRef.current = parsed.rawText;
+          setClipHint(null);
+        }
+        Taro.showToast({ title: '已经关注过了', icon: 'none' });
+        return;
+      }
       const ok = await toggleFollow({
-        uniqueId,
-        name: info.nickname || uniqueId,
+        uniqueId: resolvedId,
+        name: info.nickname || resolvedId,
         avatar: info.avatar,
         roomUrl: info.roomUrl
       });
       if (!ok) return;
-      setStatus(uniqueId, info);
-      if (aliveRef.current) setInput('');
+      setStatus(resolvedId, info);
+      if (aliveRef.current) {
+        dismissedClipRef.current = parsed.rawText;
+        setClipHint(null);
+        setInput('');
+      }
       Taro.showToast({ title: '关注成功', icon: 'success' });
     } catch (e: any) {
-      Taro.showToast({ title: e?.message || '添加失败，请检查抖音号', icon: 'none' });
+      Taro.showToast({ title: e?.message || '添加失败，请检查抖音号或链接', icon: 'none' });
     } finally {
       addingRef.current = false;
       if (aliveRef.current) setAdding(false);
@@ -163,12 +216,15 @@ const SubscribePage: React.FC = () => {
       <View className={classnames(styles.addBar, focused && styles.addBarFocused)}>
         <Input
           className={styles.addInput}
-          placeholder="输入抖音号或粘贴直播间链接"
+          placeholder="输入抖音号或粘贴抖音分享链接"
           value={input}
           onInput={(e) => setInput(e.detail.value)}
           confirmType="done"
-          onConfirm={handleAdd}
-          onFocus={() => setFocused(true)}
+          onConfirm={() => handleAdd()}
+          onFocus={() => {
+            setFocused(true);
+            checkClipboardOnce();
+          }}
           onBlur={() => setFocused(false)}
         />
         {input ? (
@@ -185,11 +241,33 @@ const SubscribePage: React.FC = () => {
           className={classnames(styles.addBtn, adding && styles.disabled)}
           hoverClass={styles.pressed}
           hoverStayTime={80}
-          onClick={adding ? undefined : handleAdd}
+          onClick={adding ? undefined : () => handleAdd()}
         >
-          <Text>{adding ? '添加中' : '添加'}</Text>
+          <Text>{adding ? '解析中' : '添加'}</Text>
         </View>
       </View>
+
+      {clipHint && (
+        <View className={styles.clipPill}>
+          <View
+            className={styles.clipMain}
+            hoverClass={styles.pressed}
+            hoverStayTime={80}
+            onClick={adding ? undefined : () => handleAdd(clipHint.rawText)}
+          >
+            <Text className={styles.clipText}>剪贴板：{clipHint.label}</Text>
+            <Text className={styles.clipAction}>{adding ? '解析中…' : '一键添加'}</Text>
+          </View>
+          <View
+            className={styles.clipClose}
+            hoverClass={styles.pressed}
+            hoverStayTime={80}
+            onClick={() => dismissClip(clipHint.rawText)}
+          >
+            <Icon name="x" size={20} color="#9BA1AE" strokeWidth={2.5} />
+          </View>
+        </View>
+      )}
 
       {/* 极简一体化提醒额度条 */}
       {canNotify && (
@@ -199,7 +277,9 @@ const SubscribePage: React.FC = () => {
               <Text className={styles.quotaTitle}>
                 剩余 {quota ? quotaDisplay : '—'} 次提醒
               </Text>
-              <Text className={styles.quotaHint}>{quotaView.hint}</Text>
+              <Text className={classnames(styles.quotaHint, lowQuota && styles.quotaHintLow)}>
+                {lowQuota ? '额度偏低，建议先 +1 续攒防漏看' : quotaView.hint}
+              </Text>
             </View>
             <View
               className={classnames(styles.earnBtn, notifyBusy && styles.disabled)}
@@ -212,7 +292,7 @@ const SubscribePage: React.FC = () => {
           </View>
           <View className={styles.quotaTrack}>
             <View
-              className={styles.quotaFill}
+              className={classnames(styles.quotaFill, lowQuota && styles.quotaFillWarn)}
               style={{ width: `${Math.round(quotaProgress(quota) * 100)}%` }}
             />
           </View>

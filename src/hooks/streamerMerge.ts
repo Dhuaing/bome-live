@@ -9,8 +9,20 @@ import type { Streamer } from '@/types/streamer';
  */
 export function mergeStreamer(
   follow: FollowedStreamer,
-  status?: LiveStatusResult
+  status?: LiveStatusResult,
+  persistedLastLive = 0
 ): Streamer {
+  const statusStart =
+    status && Number.isFinite(status.liveStartTime) && status.liveStartTime > 0
+      ? status.liveStartTime
+      : 0;
+  const cachedStart = Number.isFinite(persistedLastLive) && persistedLastLive > 0 ? persistedLastLive : 0;
+  const followStart =
+    follow.lastLiveTime && Number.isFinite(follow.lastLiveTime) && follow.lastLiveTime > 0
+      ? follow.lastLiveTime
+      : 0;
+  const lastLiveTime = Math.max(statusStart, cachedStart, followStart);
+
   return {
     ...follow,
     name: status?.nickname || follow.name || follow.uniqueId,
@@ -19,7 +31,8 @@ export function mergeStreamer(
     roomTitle: status?.roomTitle || '',
     viewerCount: status?.viewerCount || 0,
     likeCount: status?.likeCount || 0,
-    liveStartTime: status?.liveStartTime || 0,
+    liveStartTime: statusStart,
+    lastLiveTime: lastLiveTime > 0 ? lastLiveTime : undefined,
     roomCover: status?.roomCover || '',
     roomUrl: status?.roomUrl || follow.roomUrl,
     category: follow.category || '',
@@ -27,18 +40,28 @@ export function mergeStreamer(
   };
 }
 
-/** 在播的排前面；比较器必须返回三值之一 */
+/** 在播的排前面；离线主播按最近一次开播时间倒序（常播的自然浮在上方，同分保持输入顺序） */
 function livingFirst(a: Streamer, b: Streamer): number {
   const rank = (s: Streamer) => (s.status === 'living' ? 0 : 1);
-  return rank(a) - rank(b);
+  const diff = rank(a) - rank(b);
+  if (diff !== 0) return diff;
+  if (a.status !== 'living') {
+    const ta = a.lastLiveTime || 0;
+    const tb = b.lastLiveTime || 0;
+    if (ta !== tb) return tb - ta;
+  }
+  return 0;
 }
 
 /** 批量合并并排序 */
 export function mergeStreamerList(
   follows: FollowedStreamer[],
-  statuses: Record<string, LiveStatusResult>
+  statuses: Record<string, LiveStatusResult>,
+  lastLiveMap: Record<string, number> = {}
 ): Streamer[] {
-  return follows.map((f) => mergeStreamer(f, statuses[f.uniqueId])).sort(livingFirst);
+  return follows
+    .map((f) => mergeStreamer(f, statuses[f.uniqueId], lastLiveMap[f.uniqueId] || 0))
+    .sort(livingFirst);
 }
 
 /** 关注列表 → 稳定的 uniqueId 数组（排序保证依赖比较时不会反复变化） */

@@ -12,9 +12,10 @@ const assert = require('node:assert');
 
 const { mergeStreamer, mergeStreamerList, toUniqueIds } = require('../src/hooks/streamerMerge');
 const { mergeStatusSnapshot, STATUS_STALE_MS } = require('../src/hooks/statusMapMerge');
-const { formatCount, formatDuration, formatMinutes } = require('../src/utils/time');
-const { describeQuota } = require('../src/utils/quota');
+const { formatCount, formatDuration, formatMinutes, formatLastLive } = require('../src/utils/time');
+const { describeQuota, isLowQuota } = require('../src/utils/quota');
 const { normalizeNavBarMetrics, DEFAULT_NAV_BAR } = require('../src/utils/navBarMetrics');
+const { parseDouyinInput, detectClipboardDouyin } = require('../src/utils/douyinShare');
 
 const FOLLOW = {
   id: '123',
@@ -235,4 +236,77 @@ test('normalizeNavBarMetrics：越界极端值夹紧到合理安全区间，损�
     capsuleHeight: 32,
     safeTop: 88
   });
+});
+
+// ── 低额度预警判据 ──
+
+test('isLowQuota：未拉取(null/undefined)不误警；<=2 触发，>=3 不触发', () => {
+  assert.strictEqual(isLowQuota(null), false);
+  assert.strictEqual(isLowQuota(undefined), false);
+  assert.strictEqual(isLowQuota({ quota: 0, totalSpent: 5 }), true);
+  assert.strictEqual(isLowQuota({ quota: 2, totalSpent: 5 }), true);
+  assert.strictEqual(isLowQuota({ quota: 2.9, totalSpent: 5 }), true);
+  assert.strictEqual(isLowQuota({ quota: 3, totalSpent: 5 }), false);
+  assert.strictEqual(isLowQuota({ quota: -1, totalSpent: 0 }), true);
+});
+
+// ── 离线主播按最近开播时间倒序 + 时间文案 ──
+
+test('mergeStreamerList：离线主播按 lastLiveTime 倒序，无记录的靠后且保持原序', () => {
+  const follows = [
+    { ...FOLLOW, id: 'a', uniqueId: 'a' },
+    { ...FOLLOW, id: 'b', uniqueId: 'b' },
+    { ...FOLLOW, id: 'c', uniqueId: 'c' },
+    { ...FOLLOW, id: 'd', uniqueId: 'd' }
+  ];
+  const statuses = {
+    a: { ...STATUS, status: 'offline', liveStartTime: 1000 },
+    b: { ...STATUS, status: 'living', liveStartTime: 500 },
+    c: { ...STATUS, status: 'offline', liveStartTime: 3000 }
+  };
+  const list = mergeStreamerList(follows, statuses, { d: 2000 });
+  assert.deepStrictEqual(
+    list.map((x) => x.uniqueId),
+    ['b', 'c', 'd', 'a']
+  );
+  assert.strictEqual(list[2].lastLiveTime, 2000);
+});
+
+test('formatLastLive：按北京时间展示今天/昨天/N天前/跨年，异常或未来值返回空串', () => {
+  // 固定基准时刻：北京时间 2026-12-16 10:00:00（UTC 02:00:00）
+  const now = Date.UTC(2026, 11, 16, 2, 0, 0);
+  const todayEarlier = Date.UTC(2026, 11, 16, 0, 15, 0); // 北京 08:15
+  const yesterday = Date.UTC(2026, 11, 15, 13, 30, 0); // 北京 昨天 21:30
+  const threeDaysAgo = Date.UTC(2026, 11, 13, 12, 0, 0); // 北京 12-13 20:00
+  const tenDaysAgo = Date.UTC(2026, 11, 6, 12, 0, 0); // 北京 12-06
+  const lastYear = Date.UTC(2025, 10, 20, 12, 0, 0); // 北京 2025-11-20
+
+  assert.strictEqual(formatLastLive(todayEarlier, now), '今天 08:15 播过');
+  assert.strictEqual(formatLastLive(yesterday, now), '昨天 21:30 播过');
+  assert.strictEqual(formatLastLive(threeDaysAgo, now), '3天前 播过');
+  assert.strictEqual(formatLastLive(tenDaysAgo, now), '12月6日 播过');
+  assert.strictEqual(formatLastLive(lastYear, now), '2025年11月20日 播过');
+  assert.strictEqual(formatLastLive(0, now), '');
+  assert.strictEqual(formatLastLive(NaN, now), '');
+  assert.strictEqual(formatLastLive(now + 10 * 60 * 1000, now), '');
+});
+
+// ── 前端抖音分享口令与剪贴板克制识别 ──
+
+test('parseDouyinInput & detectClipboardDouyin：支持短链与分享文案，剪贴板不误报普通文本', () => {
+  const shortRes = parseDouyinInput('复制打开抖音 https://v.douyin.com/iY3xK9Ab/ 看看直播');
+  assert.strictEqual(shortRes.kind, 'shareUrl');
+  assert.strictEqual(shortRes.url, 'https://v.douyin.com/iY3xK9Ab/');
+
+  const liveRes = detectClipboardDouyin('来看看 https://live.douyin.com/54681081079?x=1');
+  assert.strictEqual(liveRes.kind, 'uniqueId');
+  assert.strictEqual(liveRes.uniqueId, '54681081079');
+
+  const idRes = detectClipboardDouyin('54681081079');
+  assert.strictEqual(idRes.kind, 'uniqueId');
+
+  // 普通英文词或中文句子不应触发剪贴板弹窗
+  assert.strictEqual(detectClipboardDouyin('hello_world').kind, 'invalid');
+  assert.strictEqual(detectClipboardDouyin('今天晚上吃什么').kind, 'invalid');
+  assert.strictEqual(detectClipboardDouyin('https://github.com/Dhuaing/bome-live').kind, 'invalid');
 });

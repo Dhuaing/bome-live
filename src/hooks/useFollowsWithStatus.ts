@@ -1,8 +1,9 @@
-import { useMemo } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useStreamerStore } from '@/store/streamer';
 import { mergeStreamerList, toUniqueIds } from './streamerMerge';
 import { useStatusMap } from './useStatusMap';
 import { usePolling } from './usePolling';
+import { readLastLiveMap, mergeLastLiveMap, saveLastLiveMap } from '@/utils/lastLiveCache';
 import type { LiveStatusResult } from '@/services/streamer';
 import type { Streamer } from '@/types/streamer';
 
@@ -23,10 +24,11 @@ interface UseFollowsWithStatusResult {
  * - 关注列表来自 store
  * - 状态表与刷新委托给 useStatusMap
  * - 轮询委托给 usePolling
- * - 合并排序委托给 streamerMerge
+ * - 合并排序委托给 streamerMerge（离线按最近开播时间倒序）
  */
 export function useFollowsWithStatus(interval = 60000): UseFollowsWithStatusResult {
   const { follows, loading: followsLoading } = useStreamerStore();
+  const [lastLiveMap, setLastLiveMap] = useState<Record<string, number>>(() => readLastLiveMap());
 
   // 用字符串做依赖，避免数组引用变化导致反复拉取
   const uniqueIdsKey = useMemo(() => toUniqueIds(follows).join(','), [follows]);
@@ -42,7 +44,19 @@ export function useFollowsWithStatus(interval = 60000): UseFollowsWithStatusResu
     refreshKey: `${uniqueIdsKey}#${refreshKey}`
   });
 
-  const list = useMemo(() => mergeStreamerList(follows, statuses), [follows, statuses]);
+  // 只要拿到带 liveStartTime 的真实状态（含离线房间的上次开播时间），刷新本地最近开播缓存
+  useEffect(() => {
+    setLastLiveMap((prev) => {
+      const { next, changed } = mergeLastLiveMap(prev, statuses);
+      if (changed) saveLastLiveMap(next);
+      return next;
+    });
+  }, [statuses]);
+
+  const list = useMemo(
+    () => mergeStreamerList(follows, statuses, lastLiveMap),
+    [follows, statuses, lastLiveMap]
+  );
 
   return {
     list,

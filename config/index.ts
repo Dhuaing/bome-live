@@ -57,7 +57,7 @@ export default defineConfig<'webpack5'>(async (merge) => {
       },
     },
     cache: {
-      enable: false, // Webpack 持久化缓存配置，建议开启。默认配置请参考：https://docs.taro.zone/docs/config-detail#cache
+      enable: true, // 开启 Webpack 5 持久化缓存，显著加速二次构建
     },
     mini: {
       postcss: {
@@ -77,6 +77,14 @@ export default defineConfig<'webpack5'>(async (merge) => {
       },
       webpackChain(chain) {
         chain.resolve.plugin('tsconfig-paths').use(TsconfigPathsPlugin);
+        // 把编译期注入的环境变量与版本号纳入缓存键，防止切换 env 或升版时命中旧缓存
+        const existingCache = chain.get('cache');
+        if (existingCache && typeof existingCache === 'object') {
+          chain.cache({
+            ...existingCache,
+            version: `${appVersion}|${envId}|${process.env.SUBS_TEMPLATE_ID || ''}`,
+          });
+        }
       },
     },
   };

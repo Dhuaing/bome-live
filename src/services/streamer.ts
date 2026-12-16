@@ -64,6 +64,7 @@ export const cloudLiveStatusProvider: LiveStatusProvider = {
 /** @deprecated 用 cloudLiveStatusProvider.query */
 export async function getStreamerStatus(params: {
   uniqueId?: string;
+  shareText?: string;
 }): Promise<LiveStatusResult> {
   return callFunction<LiveStatusResult>(RPC.getStreamerStatus, params);
 }

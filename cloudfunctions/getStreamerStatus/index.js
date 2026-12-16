@@ -12,6 +12,7 @@ const STREAMER_MAP = {
 }
 
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36'
+const MOBILE_UA = 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148'
 
 const REDIRECT_CODES = [301, 302, 303, 307, 308]
 
@@ -253,6 +254,58 @@ const { createRateLimiter } = require('./_shared/rate-limit')
 const { createResultCache } = require('./_shared/result-cache')
 // 抖音号格式校验（与 toggleFollow 同一套规则）
 const { normalizeUniqueId, isValidUniqueId } = require('./_shared/follow-record')
+// 抖音分享口令 / 短链解析（带域名白名单防 SSRF）
+const { isAllowedShareUrl, parseShareInput, extractIdFromResolvedTarget } = require('./_shared/douyin-link')
+
+/** 短链解析缓存（短链 -> uniqueId），避免重复粘贴同一条口令反复回源 */
+const shareUrlCache = createResultCache({ ttlMs: 10 * 60 * 1000, maxEntries: 200 })
+
+/**
+ * 跟随抖音官方短链跳转（严格校验每一跳域名白名单，防 SSRF），提取主播唯一标识。
+ */
+async function resolveShareUrlToUniqueId(rawUrl) {
+  let currentUrl = isAllowedShareUrl(rawUrl)
+  if (!currentUrl) {
+    throw new Error('仅支持抖音官方直播间或分享链接')
+  }
+
+  let cookie = ''
+  for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
+    // 跳转终点已经落到 live.douyin.com/{id} 时无需再拉 HTML
+    const fromUrlOnly = extractIdFromResolvedTarget(currentUrl, '')
+    if (fromUrlOnly) return fromUrlOnly
+
+    const res = await httpRequest(currentUrl, {
+      followRedirects: 0,
+      timeout: 8000,
+      headers: {
+        'User-Agent': MOBILE_UA,
+        'Referer': 'https://www.douyin.com/',
+        ...(cookie ? { Cookie: cookie } : {})
+      }
+    })
+
+    const nextCookie = mergeCookies(res.setCookies)
+    if (nextCookie) cookie = cookie ? `${cookie}; ${nextCookie}` : nextCookie
+
+    if (REDIRECT_CODES.includes(res.statusCode) && res.headers.location) {
+      const loc = res.headers.location
+      const resolved = loc.startsWith('http') ? loc : new URL(loc, currentUrl).toString()
+      const safeNext = isAllowedShareUrl(resolved)
+      if (!safeNext) {
+        throw new Error('分享链接跳转到非抖音域名，已拒绝解析')
+      }
+      currentUrl = safeNext
+      continue
+    }
+
+    const extracted = extractIdFromResolvedTarget(currentUrl, res.body)
+    if (extracted) return extracted
+    break
+  }
+
+  throw new Error('未能从该分享链接识别主播，请直接输入抖音号或直播间地址')
+}
 
 /**
  * 防刷：单用户 240/min、单实例 600/min。
@@ -294,12 +347,27 @@ exports.main = async (event) => {
       return { code: -1, message: `请求过于频繁，请 ${retrySec} 秒后再试`, data: null }
     }
 
-    const { streamerId, uniqueId: inputUniqueId } = parseParams(event, ['streamerId', 'uniqueId'])
+    const { streamerId, uniqueId: inputUniqueId, shareText } = parseParams(event, [
+      'streamerId',
+      'uniqueId',
+      'shareText'
+    ])
 
-    // 支持直接传入抖音号查询；否则按内置映射表查询
-    let uniqueId = inputUniqueId
+    // 支持直接传入抖音号、直播间链接或抖音分享口令/短链；否则按内置映射表查询
+    let uniqueId = ''
     let fallbackName = ''
-    if (!uniqueId) {
+    const rawTarget = shareText || inputUniqueId
+    if (rawTarget) {
+      const parsed = parseShareInput(rawTarget)
+      if (parsed.kind === 'uniqueId') {
+        uniqueId = parsed.uniqueId
+      } else if (parsed.kind === 'shareUrl') {
+        const resolved = await shareUrlCache.load(parsed.url, () => resolveShareUrlToUniqueId(parsed.url))
+        uniqueId = resolved.value
+      } else {
+        return { code: -1, message: '请输入有效的抖音号或抖音分享链接', data: null }
+      }
+    } else {
       if (!streamerId) return { code: -1, message: '缺少 streamerId 或 uniqueId', data: null }
       const conf = STREAMER_MAP[streamerId]
       if (!conf) {
@@ -311,8 +379,7 @@ exports.main = async (event) => {
       fallbackName = conf.name
     }
 
-    // 统一入口格式：允许粘贴完整直播间地址；长度/字符不合法的输入直接拒绝，
-    // 不为它白跑一次真实回源（也避免被用来消耗出口带宽）。
+    // 二次兜底校验，确保进入回源抓取前一定合法
     uniqueId = normalizeUniqueId(uniqueId)
     if (!isValidUniqueId(uniqueId)) {
       return { code: -1, message: '抖音号不合法', data: null }

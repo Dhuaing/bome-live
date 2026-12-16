@@ -1,0 +1,157 @@
+/**
+ * 抖音分享口令 / v.douyin.com 短链解析纯逻辑（单一来源，可单测）。
+ *
+ * 安全红线（SSRF 防护）：
+ * 云函数只允许请求抖音官方域名白名单内的 HTTPS 地址；初始链接与重定向
+ * 每一跳都必须通过 isAllowedShareUrl 校验，拒绝内网 IP、非标准端口、
+ * 带凭证 URL 及任意第三方域名。
+ */
+const { normalizeUniqueId, isValidUniqueId } = require('./follow-record');
+
+const ALLOWED_SHARE_HOSTS = new Set([
+  'v.douyin.com',
+  'live.douyin.com',
+  'webcast.amemv.com',
+  'www.iesdouyin.com',
+  'iesdouyin.com',
+  'www.douyin.com',
+  'm.douyin.com'
+]);
+
+const RESERVED_PATH_SLUGS = new Set([
+  'home',
+  'category',
+  'search',
+  'root',
+  'share',
+  'user',
+  'favicon.ico',
+  'null',
+  'undefined'
+]);
+
+const LIVE_URL_RE = /https?:\/\/live\.douyin\.com\/([\w.-]+)/i;
+const ANY_DOUYIN_URL_RE =
+  /https?:\/\/(?:v\.douyin\.com|live\.douyin\.com|webcast\.amemv\.com|www\.iesdouyin\.com|iesdouyin\.com|www\.douyin\.com|m\.douyin\.com)\/[^\s"'<>]+/i;
+const DOUYIN_ID_LABEL_RE = /抖音号\s*[:：]\s*([\w.-]{2,64})/;
+const TRAILING_PUNCT_RE = /[，。！？、；）】》"'.,!?;:]+$/;
+
+/**
+ * 校验并规整允许云函数访问的抖音分享链接（仅允许白名单域名 + HTTPS）。
+ * 不合规一律返回空串。
+ */
+function isAllowedShareUrl(rawUrl) {
+  const cleaned = String(rawUrl == null ? '' : rawUrl)
+    .trim()
+    .replace(TRAILING_PUNCT_RE, '');
+  if (!cleaned) return '';
+  let u;
+  try {
+    u = new URL(cleaned);
+  } catch {
+    return '';
+  }
+  if (u.protocol !== 'https:' && u.protocol !== 'http:') return '';
+  if (u.username || u.password || u.port) return '';
+  const host = u.hostname.toLowerCase();
+  if (!ALLOWED_SHARE_HOSTS.has(host)) return '';
+  u.protocol = 'https:';
+  return u.toString();
+}
+
+/**
+ * 解析用户输入（支持：裸抖音号、带前后中文的 live.douyin.com 链接、
+ * 「抖音号：xxx」文案、以及 v.douyin.com 等官方分享短链）。
+ */
+function parseShareInput(raw) {
+  const text = String(raw == null ? '' : raw).trim();
+  if (!text) return { kind: 'invalid' };
+
+  // 1) 文本中直接包含 live.douyin.com/{id}：无需走短链跳转
+  const liveMatch = LIVE_URL_RE.exec(text);
+  if (liveMatch) {
+    const id = liveMatch[1].replace(TRAILING_PUNCT_RE, '');
+    if (isValidUniqueId(id) && !RESERVED_PATH_SLUGS.has(id.toLowerCase())) {
+      return { kind: 'uniqueId', uniqueId: id };
+    }
+  }
+
+  // 2) 文本中包含抖音官方分享短链（v.douyin.com / webcast.amemv.com / iesdouyin.com 等）
+  const urlMatch = ANY_DOUYIN_URL_RE.exec(text);
+  if (urlMatch) {
+    const safeUrl = isAllowedShareUrl(urlMatch[0]);
+    if (safeUrl) {
+      return { kind: 'shareUrl', url: safeUrl };
+    }
+  }
+
+  // 3) 文本中包含「抖音号：xxx」
+  const labelMatch = DOUYIN_ID_LABEL_RE.exec(text);
+  if (labelMatch) {
+    const id = labelMatch[1].replace(TRAILING_PUNCT_RE, '');
+    if (isValidUniqueId(id)) {
+      return { kind: 'uniqueId', uniqueId: id };
+    }
+  }
+
+  // 4) 回退标准裸抖音号 / live.douyin.com 前缀剥离
+  const direct = normalizeUniqueId(text);
+  if (isValidUniqueId(direct)) {
+    return { kind: 'uniqueId', uniqueId: direct };
+  }
+
+  return { kind: 'invalid' };
+}
+
+function isUsableId(candidate) {
+  const id = String(candidate == null ? '' : candidate).trim();
+  if (!isValidUniqueId(id)) return false;
+  if (id === '0' || RESERVED_PATH_SLUGS.has(id.toLowerCase())) return false;
+  return true;
+}
+
+/**
+ * 从短链重定向终点 URL 与 HTML 源码中提取可供 live.douyin.com/{id} 查询的 ID。
+ */
+function extractIdFromResolvedTarget(finalUrl, html) {
+  // 1) 终点 URL 路径或查询参数
+  if (finalUrl) {
+    try {
+      const u = new URL(finalUrl);
+      const host = u.hostname.toLowerCase();
+      if (host === 'live.douyin.com') {
+        const seg = u.pathname.replace(/^\/+/, '').split('/')[0] || '';
+        if (isUsableId(seg)) return seg;
+      }
+      for (const param of ['web_rid', 'unique_id']) {
+        const val = u.searchParams.get(param);
+        if (isUsableId(val)) return val.trim();
+      }
+    } catch {
+      // ignore malformed URL
+    }
+  }
+
+  // 2) 终点 HTML 内嵌 JSON（兼容普通 JSON 与 SSR 转义 JSON）
+  const body = String(html == null ? '' : html);
+  if (body) {
+    const patterns = [
+      /\\?"web_rid\\?"\s*:\s*\\?"([\w.-]+)\\?"/,
+      /\\?"unique_id\\?"\s*:\s*\\?"([\w.-]+)\\?"/,
+      /\\?"display_id\\?"\s*:\s*\\?"([\w.-]+)\\?"/
+    ];
+    for (const re of patterns) {
+      const m = re.exec(body);
+      if (m && isUsableId(m[1])) return m[1];
+    }
+  }
+
+  return '';
+}
+
+module.exports = {
+  ALLOWED_SHARE_HOSTS,
+  isAllowedShareUrl,
+  parseShareInput,
+  extractIdFromResolvedTarget
+};
