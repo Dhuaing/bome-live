@@ -30,9 +30,13 @@ let cachedCookie = '';
 let cookieExpireAt = 0;
 let cookieInFlight = null;
 
-function clearCookieCache() {
+function clearCookieCache(expectedCookie) {
+  if (expectedCookie !== undefined && cachedCookie !== expectedCookie) {
+    return false;
+  }
   cachedCookie = '';
   cookieExpireAt = 0;
+  return true;
 }
 
 /** 默认请求头 */
@@ -66,31 +70,49 @@ function readResponse(res) {
     const stream = decompress(res);
     let data = '';
     let bytes = 0;
-    let aborted = false;
+    let settled = false;
+
+    const fail = (err) => {
+      if (settled) return;
+      settled = true;
+      try {
+        if (stream !== res && typeof stream.destroy === 'function') stream.destroy();
+      } catch {
+        // ignore destroy error
+      }
+      try {
+        if (typeof res.destroy === 'function') res.destroy();
+      } catch {
+        // ignore destroy error
+      }
+      reject(err);
+    };
+
+    // res.pipe(gunzip) 不会把 res 的 error 转发给下游；必须监听源 res 防止断连触发未捕获异常崩进程
+    if (stream !== res) {
+      res.on('error', fail);
+    }
+
     stream.on('data', (chunk) => {
-      if (aborted) return;
+      if (settled) return;
       bytes += chunk.length;
       if (bytes > MAX_BODY_BYTES) {
-        aborted = true;
-        stream.destroy();
-        reject(new Error(`响应体超过 ${MAX_BODY_BYTES} 字节上限，视为异常响应`));
+        fail(new Error(`响应体超过 ${MAX_BODY_BYTES} 字节上限，视为异常响应`));
         return;
       }
       data += chunk;
     });
     stream.on('end', () => {
-      if (!aborted) {
-        resolve({
-          statusCode: res.statusCode,
-          body: data,
-          headers: res.headers,
-          setCookies: res.headers['set-cookie'] || []
-        });
-      }
+      if (settled) return;
+      settled = true;
+      resolve({
+        statusCode: res.statusCode,
+        body: data,
+        headers: res.headers,
+        setCookies: res.headers['set-cookie'] || []
+      });
     });
-    stream.on('error', (e) => {
-      if (!aborted) reject(e);
-    });
+    stream.on('error', fail);
   });
 }
 
@@ -180,7 +202,8 @@ async function getHomeCookie(forceRefresh = false) {
   if (!forceRefresh && cachedCookie && now < cookieExpireAt) {
     return { cookie: cachedCookie, fromCache: true };
   }
-  if (!forceRefresh && cookieInFlight) {
+  // 无论是否 forceRefresh，只要已有在途刷新请求就单飞复用，防 4 路并发同时失败引发首页请求惊群
+  if (cookieInFlight) {
     const c = await cookieInFlight;
     return { cookie: c, fromCache: false };
   }
@@ -314,8 +337,8 @@ async function queryByUniqueId(uniqueId) {
     return await fetchAndParseRoom(uniqueId, cookie);
   } catch (err) {
     if (!fromCache) throw err;
-    // 缓存的 Cookie 过期或被风控：清缓存刷新一次 Cookie 后重试，避免误报失败
-    clearCookieCache();
+    // CAS 清缓存：只清掉自己刚才用过的那份旧 Cookie，不误抹兄弟协程刚刚刷新好的新 Cookie
+    clearCookieCache(cookie);
     const fresh = await getHomeCookie(true);
     return fetchAndParseRoom(uniqueId, fresh.cookie);
   }

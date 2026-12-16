@@ -76,10 +76,10 @@ const FAIL_INCIDENT_COOLDOWN_MS = 60 * 60 * 1000
  */
 const ORPHAN_SAMPLE_MAX = 20
 /**
- * 单轮巡检预算：函数 timeout 60s = 45s 预算（支持轮内 30s 级双扫）+ 收尾 15s 裕量。
- * 超预算时剩余主播不查询、未推送的订阅者不处理，下一轮按旧状态重判续上。
+ * 单轮巡检预算：函数 timeout 60s = 42s 预算（支持轮内 28s 双扫）+ 18s 硬裕量
+ * （留足 sendSubs 10s + finishRound + releaseRoundLock，防止触碰 60s 硬杀导致 5 分钟轮锁僵死）。
  */
-const ROUND_BUDGET_MS = 45 * 1000
+const ROUND_BUDGET_MS = 42 * 1000
 /**
  * 主播查询并发度。串行在主播数多时会把单轮拖到超时（实例硬杀 → 丢状态）；
  * 并发过高又容易触发抖音风控。4 路是吞吐与风险的折中。
@@ -331,15 +331,18 @@ async function watchGuardian(now) {
 
 /**
  * 进程内直连抓取抖音直播间 SSR 状态（复用 _shared/douyin-ssr 的 30 分钟单飞 Cookie 缓存）。
- * 相比旧版逐主播 cloud.callFunction('getStreamerStatus')：省去每轮 N 次跨函数 RPC 延迟与调用量，
- * 单轮 4 主播从 ~4s 压缩到 ~1s，支撑每分钟内 30 秒级双扫。
+ * 传入 deadline 时按剩余预算动态夹紧超时，防止 Pass 2 的单次慢请求冲破 42s 轮级预算。
  */
-async function queryStatus(uniqueId) {
+async function queryStatus(uniqueId, deadline) {
+  const remaining = deadline ? deadline - Date.now() - 1000 : QUERY_TIMEOUT_MS
+  const timeoutMs = deadline
+    ? Math.min(QUERY_TIMEOUT_MS, Math.max(4000, remaining))
+    : QUERY_TIMEOUT_MS
   try {
     const info = await withTimeout(
       queryByUniqueId(uniqueId),
-      QUERY_TIMEOUT_MS,
-      `查询超时（>${QUERY_TIMEOUT_MS / 1000}s）`
+      timeoutMs,
+      `查询超时（>${Math.ceil(timeoutMs / 1000)}s）`
     )
     if (!info) {
       return { ok: false, error: '查询失败：无数据' }
@@ -479,6 +482,21 @@ async function handleStreamFailure(uniqueId, error, incidentEntries = []) {
   incidentEntries.push(buildStreamIncident(uniqueId, failCount, error, failedAt))
 }
 
+/**
+ * 判断非推送轮的状态文档是否完全未变化（可跳过冗余 DB 写）。
+ * 额外校验 prev.uniqueId === uniqueId，确保缺少字段的历史文档首轮自动补齐。
+ */
+function isStateUnchanged(prev, next, uniqueId) {
+  return !!(
+    prev &&
+    prev.uniqueId === uniqueId &&
+    prev.status === next.status &&
+    (prev.roomTitle || '') === (next.roomTitle || '') &&
+    (prev.sessionKey || 0) === (next.sessionKey || 0) &&
+    (prev.lastPushAt || 0) === (next.lastPushAt || 0)
+  )
+}
+
 /** 一个主播的查询成功处理：清失败计数，逐用户判定 + 推送 */
 async function handleStreamSuccess(uniqueId, subscribers, info, config, roundStartedAt, deadline, auditEntries = []) {
   await removeStateDoc(`fail__${uniqueId}`)
@@ -536,13 +554,7 @@ async function handleStreamSuccess(uniqueId, subscribers, info, config, roundSta
     if (!notify) {
       // 不推送：状态/标题/场次锚点完全未变时跳过冗余写库（30s 双扫下省 ~90% 无效 DB 写）
       recordAudit('not-pushed', 0)
-      const unchanged =
-        prev &&
-        prev.status === next.status &&
-        (prev.roomTitle || '') === (next.roomTitle || '') &&
-        (prev.sessionKey || 0) === (next.sessionKey || 0) &&
-        (prev.lastPushAt || 0) === (next.lastPushAt || 0)
-      if (!unchanged) {
+      if (!isStateUnchanged(prev, next, uniqueId)) {
         await putStateDoc(docId, { openid, uniqueId, ...next })
       }
       continue
@@ -705,7 +717,7 @@ async function inspectStreamers(byStreamer, config, roundStartedAt, deadline, au
     }
     const openids = Array.from(openidSet)
     try {
-      const q = await queryStatus(uniqueId)
+      const q = await queryStatus(uniqueId, deadline)
       if (!q.ok) {
         await recordStreamFailure(uniqueId, q.error, stats, incidentEntries)
         return
@@ -863,7 +875,9 @@ async function runRound(config, roundStartedAt) {
       const pass2 = await inspectStreamers(byStreamer, config, roundStartedAt, deadline, auditEntries, incidentEntries)
       stats.pushed += pass2.pushed
       stats.failedStreams += pass2.failedStreams
-      stats.livingStreams = pass2.livingStreams
+      stats.livingStreams = pass2.skippedStreamers > 0
+        ? Math.max(stats.livingStreams, pass2.livingStreams)
+        : pass2.livingStreams
       stats.skippedStreamers += pass2.skippedStreamers
     }
   }
@@ -884,4 +898,4 @@ async function runRound(config, roundStartedAt) {
 }
 
 // test-only: exposed for scripts/watch-live.internals.test.js, not part of the runtime API
-exports._internals = { putStateDoc, mergeIncidents, listAllFollows }
+exports._internals = { putStateDoc, mergeIncidents, listAllFollows, isStateUnchanged }

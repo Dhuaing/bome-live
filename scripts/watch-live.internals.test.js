@@ -134,7 +134,7 @@ Module._load = function (request, ...rest) {
 }
 let internals
 try { internals = require(INDEX)._internals } finally { Module._load = origLoad }
-const { putStateDoc, mergeIncidents, listAllFollows } = internals
+const { putStateDoc, mergeIncidents, listAllFollows, isStateUnchanged } = internals
 
 const SC = constOf('STATE_COLLECTION') || 'watchState'
 const FC = constOf('FOLLOW_COLLECTION')
@@ -371,4 +371,20 @@ test('listAllFollows: 超过页数上限 → 停止分页、console.error 告警
   assert.strictEqual(out.length, pages * ps)
   assert.strictEqual(errs.length, 1)
   assert.ok(errs[0].includes(String(out.length)), errs[0])
+})
+
+// ────────────────────────── isStateUnchanged ──────────────────────────
+
+test('isStateUnchanged: 状态/标题/场次/推送锚点与 uniqueId 均一致时跳过冗余写库', () => {
+  const prev = { uniqueId: 'u1', status: 'offline', roomTitle: '标题', sessionKey: 0, lastPushAt: 1000 }
+  const next = { status: 'offline', roomTitle: '标题', sessionKey: 0, lastPushAt: 1000, lastCheckedAt: 9999 }
+  assert.strictEqual(isStateUnchanged(prev, next, 'u1'), true)
+  // 任一关键字段变更都必须落库
+  assert.strictEqual(isStateUnchanged(prev, { ...next, status: 'living' }, 'u1'), false)
+  assert.strictEqual(isStateUnchanged(prev, { ...next, roomTitle: '新标题' }, 'u1'), false)
+  assert.strictEqual(isStateUnchanged(prev, { ...next, sessionKey: 2000 }, 'u1'), false)
+  assert.strictEqual(isStateUnchanged(prev, { ...next, lastPushAt: 3000 }, 'u1'), false)
+  // 首次观测或历史旧文档缺少 uniqueId 必须补写
+  assert.strictEqual(isStateUnchanged(null, next, 'u1'), false)
+  assert.strictEqual(isStateUnchanged({ status: 'offline', roomTitle: '标题', sessionKey: 0, lastPushAt: 1000 }, next, 'u1'), false)
 })

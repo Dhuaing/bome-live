@@ -41,3 +41,15 @@ test('classifyRoomStatus：room 缺失/非对象也抛错', () => {
   assert.throws(() => classifyRoomStatus(undefined), /未知的直播间状态/);
   assert.throws(() => classifyRoomStatus({}), /未知的直播间状态/);
 });
+
+test('douyin-ssr：导出完整且 clearCookieCache 支持 CAS 精确比对', () => {
+  const ssr = require('../cloudfunctions/_shared/douyin-ssr');
+  assert.strictEqual(typeof ssr.queryByUniqueId, 'function');
+  assert.strictEqual(typeof ssr.httpRequest, 'function');
+  assert.strictEqual(typeof ssr.extractEscapedObject, 'function');
+  assert.strictEqual(typeof ssr.clearCookieCache, 'function');
+  // 初始缓存为空：无参清空返回 true，不匹配期望值返回 false（避免误清兄弟协程刚刷新的 Cookie）
+  assert.strictEqual(ssr.clearCookieCache(), true);
+  assert.strictEqual(ssr.clearCookieCache('non-matching-cookie'), false);
+  assert.strictEqual(ssr.clearCookieCache(''), true);
+});
