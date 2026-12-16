@@ -193,29 +193,32 @@ const HomePage: React.FC = () => {
 
   const openSheet = () => {
     setSheetOpen(true);
-    Taro.getClipboardData({
-      success: (res) => {
-        if (!aliveRef.current) return;
-        const raw = String(res?.data || '').trim();
-        if (!raw || raw === dismissedClipRef.current) {
-          setClipHint(null);
-          return;
+    setTimeout(() => {
+      if (!aliveRef.current) return;
+      Taro.getClipboardData({
+        success: (res) => {
+          if (!aliveRef.current) return;
+          const raw = String(res?.data || '').trim();
+          if (!raw || raw === dismissedClipRef.current) {
+            setClipHint(null);
+            return;
+          }
+          const detected = detectClipboardDouyin(raw);
+          if (detected.kind === 'invalid') {
+            setClipHint(null);
+            return;
+          }
+          if (detected.kind === 'uniqueId' && isFollowed(detected.uniqueId)) {
+            setClipHint(null);
+            return;
+          }
+          setClipHint(detected);
+        },
+        fail: () => {
+          if (aliveRef.current) setClipHint(null);
         }
-        const detected = detectClipboardDouyin(raw);
-        if (detected.kind === 'invalid') {
-          setClipHint(null);
-          return;
-        }
-        if (detected.kind === 'uniqueId' && isFollowed(detected.uniqueId)) {
-          setClipHint(null);
-          return;
-        }
-        setClipHint(detected);
-      },
-      fail: () => {
-        if (aliveRef.current) setClipHint(null);
-      }
-    });
+      });
+    }, 120);
   };
 
   const dismissClip = (rawText: string) => {

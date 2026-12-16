@@ -9,7 +9,9 @@ const cloud = require('wx-server-sdk')
 
 cloud.init({ env: cloud.DYNAMIC_CURRENT_ENV })
 const db = cloud.database()
+const _ = db.command
 const COLLECTION = 'follows'
+const STATE_COLLECTION = 'watchState'
 
 // 新环境兜底：集合缺失时自建，部署即可用
 const { ensureCollection } = require('./_shared/ensure-collection')
@@ -47,6 +49,36 @@ async function listAllFollows(openid) {
   return all
 }
 
+/**
+ * 批量读取当前用户在 watchState 中记录的最近开播时刻（best-effort，失败不影响关注列表）。
+ * watchLive 每轮巡检会持久化 sessionKey（在播开播时间）与 lastPushAt（最近一次开播推送时刻）。
+ */
+async function loadLastLiveMap(openid, uniqueIds) {
+  const map = {}
+  if (!openid || !uniqueIds.length) return map
+  try {
+    for (let i = 0; i < uniqueIds.length; i += PAGE_SIZE) {
+      const slice = uniqueIds.slice(i, i + PAGE_SIZE)
+      const docIds = slice.map((u) => `${openid}__${u}`)
+      const res = await db
+        .collection(STATE_COLLECTION)
+        .where({ _id: _.in(docIds) })
+        .limit(PAGE_SIZE)
+        .get()
+      for (const doc of (res && res.data) || []) {
+        const uid = doc.uniqueId || String(doc._id || '').slice(openid.length + 2)
+        const ts = Math.max(Number(doc.sessionKey || 0), Number(doc.lastPushAt || 0))
+        if (uid && Number.isFinite(ts) && ts > 0) {
+          map[uid] = Math.max(map[uid] || 0, ts)
+        }
+      }
+    }
+  } catch (e) {
+    console.warn('[getUserFollows] 读取 watchState 最近开播时间失败（已降级忽略）:', e.message)
+  }
+  return map
+}
+
 exports.main = async () => {
   try {
     const { OPENID } = cloud.getWXContext()
@@ -59,23 +91,27 @@ exports.main = async () => {
     }
 
     const records = await listAllFollows(OPENID)
+    const validRecords = records.filter((r) => r && r.uniqueId)
+    const lastLiveMap = await loadLastLiveMap(
+      OPENID,
+      validRecords.map((r) => r.uniqueId)
+    )
 
     // 转成前端期望的结构。_openid / _id 不下发，避免泄露内部标识。
-    const streamers = records
-      .filter((r) => r && r.uniqueId)
-      .map((r) => ({
-        id: r.uniqueId,
-        uniqueId: r.uniqueId,
-        name: r.name || r.uniqueId,
-        avatar: r.avatar || '',
-        roomUrl: r.roomUrl || `https://live.douyin.com/${r.uniqueId}`,
-        platform: r.platform || 'douyin',
-        category: r.category || '',
-        description: r.description || '',
-        status: 'offline',
-        createdAt: r.createdAt || 0,
-        updatedAt: r.updatedAt || 0
-      }))
+    const streamers = validRecords.map((r) => ({
+      id: r.uniqueId,
+      uniqueId: r.uniqueId,
+      name: r.name || r.uniqueId,
+      avatar: r.avatar || '',
+      roomUrl: r.roomUrl || `https://live.douyin.com/${r.uniqueId}`,
+      platform: r.platform || 'douyin',
+      category: r.category || '',
+      description: r.description || '',
+      status: 'offline',
+      lastLiveTime: lastLiveMap[r.uniqueId] || 0,
+      createdAt: r.createdAt || 0,
+      updatedAt: r.updatedAt || 0
+    }))
 
     return {
       code: 0,
