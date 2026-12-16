@@ -60,6 +60,7 @@ node scripts/watch-live.js --reset
 | 心跳停摆自愈 | `meta__pacing.lastRoundAt` | `guardian` 云函数每天 08:00/20:00 自检，停摆 >20min → 补调一轮 watchLive |
 | 无主关注隔离 | `meta__orphans` | 巡检自动跳过订阅、不产生脏状态档 |
 | 额度账本校准 | `subsQuota`（43101→zero） | 账本永远向平台真实回答对齐 |
+| 7×24 云端自愈运维 Agent | `meta__ops_agent` | 仅存在未办事故时由 `guardian` 唤醒（平时 0 Token）；支持 OpenAI 兼容协议 + 确定性规则兜底，自动探针复测/消警瞬时故障，高危按 24h 去重提 GitHub Issue |
 
 值班脚本 `scripts/duty.js`（本机/AI 都能跑）：
 1. `node scripts/duty.js` —— 手动/AI 值守：本地体检 + 读云端自检 → 写 `docs/运维日志/YYYY-MM-DD.md`
@@ -183,6 +184,7 @@ npm run typecheck && npm run lint
 - 心跳证据：`watchState` 的 `meta__pacing.lastRoundAt`（每轮必写，含跳轮）
 - 健康度一句话：`metaReader({mode:'health'})` → `{level:'ok|warn|bad', reasons[], heartbeatAgeMin, guardianAgeMin, lastHealOk}`
 - 守护者补跑档案：`meta__watchdog`（`lastHealReason`/`lastHealOk`/`lastHealError`）
+- 运维 Agent 档案：`meta__ops_agent`（`latest` + 最近 10 次 `history` + 24h `issueHistory` 去重表）。云端环境变量（全部可选）：`OPS_AGENT_BASE_URL`（默认 `https://api.deepseek.com/v1`）、`OPS_AGENT_API_KEY`、`OPS_AGENT_MODEL`（默认 `deepseek-chat`）、`OPS_AGENT_GITHUB_TOKEN`、`OPS_AGENT_GITHUB_REPO`（默认 `Dhuaing/bome-live`）、`OPS_AGENT_WEBHOOK_URL`、`ADMIN_OPENIDS`
 - 前端异常上报：`guardian({action:'clientError', kind, message, stack, page})` → `cerr__<openid>`（60s/用户节流，累计 3 条自动补一条 `meta__incidents`）
 - 环境资源总览（判「日志/备份是否真开」的唯一可信源）：
   `cloudApi.tcbGetEnvironments({})` → `envList[0]` 里的

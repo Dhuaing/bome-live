@@ -343,6 +343,25 @@ async function runGuardianCheck() {
     }
   }
 
+  // 事件驱动唤醒运维 Agent：仅在本轮产生新事故或档案仍有未办事故时触发（健康态零调用）
+  try {
+    let hasOpen = summary.incidents.length > 0
+    if (!hasOpen) {
+      const incDoc = await readStateDoc(INCIDENTS_DOC)
+      const list = (incDoc && Array.isArray(incDoc.list)) ? incDoc.list : []
+      hasOpen = list.some((x) => x && x.level !== 'resolved')
+    }
+    if (hasOpen) {
+      await withTimeout(
+        cloud.callFunction({ name: 'opsAgent', data: { trigger: 'guardian' } }),
+        15 * 1000,
+        'opsAgent 调用超时（>15s）'
+      )
+    }
+  } catch (e) {
+    console.warn('[guardian] 触发 opsAgent 失败（不影响自检主流程）:', e.message)
+  }
+
   return {
     code: summary.fatal ? -1 : 0,
     message: summary.fatal ? 'guardian-error' : 'guardian-check-done',

@@ -1,0 +1,9 @@
+{
+  "name": "opsAgent",
+  "version": "1.0.0",
+  "description": "7x24 云端自愈运维 Agent（OpenAI 兼容协议 + 确定性规则兜底）",
+  "main": "index.js",
+  "dependencies": {
+    "wx-server-sdk": "~2.6.3"
+  }
+}

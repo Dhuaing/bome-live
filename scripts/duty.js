@@ -176,6 +176,14 @@ function fmtCloudSection(cloud) {
   if (o.count > 0) {
     lines.push(`- ⚠️ 无主关注 ${o.count} 条：${(o.uniqueIds || []).join(', ')}`);
   }
+  const oa = d.ops_agent && d.ops_agent.latest;
+  if (oa && oa.at) {
+    const issuePart = oa.issueUrl ? ` · Issue: ${oa.issueUrl}` : '';
+    const actPart = Array.isArray(oa.actionsTaken) && oa.actionsTaken.length ? ` · 动作：${oa.actionsTaken.join('；')}` : '';
+    lines.push(
+      `- 运维 Agent（${oa.mode || '?'} / ${oa.severity || '?'} @ ${new Date(Number(oa.at)).toLocaleString('zh-CN')}）：${oa.summary || ''}${actPart}${issuePart}`
+    );
+  }
   return lines.join('\n');
 }
 
