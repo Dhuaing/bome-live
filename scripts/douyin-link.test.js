@@ -88,3 +88,24 @@ test('extractIdFromResolvedTarget：从重定向终点 URL、query 或 SSR HTML 
   // 忽略保留路径与空值
   assert.strictEqual(extractIdFromResolvedTarget('https://live.douyin.com/home', '{"unique_id":"null"}'), '');
 });
+
+test('parseShareInput：链接紧贴中文无空格时精准截断，且拒绝超长 URL', () => {
+  assert.deepStrictEqual(
+    parseShareInput('5.89 复制此链接https://v.douyin.com/iY3xK9Ab/打开抖音直接观看'),
+    { kind: 'shareUrl', url: 'https://v.douyin.com/iY3xK9Ab/' }
+  );
+  assert.deepStrictEqual(
+    parseShareInput('快来看https://live.douyin.com/54681081079快来围观'),
+    { kind: 'uniqueId', uniqueId: '54681081079' }
+  );
+  const longUrl = 'https://v.douyin.com/' + 'a'.repeat(520);
+  assert.strictEqual(isAllowedShareUrl(longUrl), '');
+});
+
+test('extractIdFromResolvedTarget：HTML 首处为占位 0/null 时继续向后扫描命中真实 ID', () => {
+  const html =
+    '{"initial":{"web_rid":"0","unique_id":"null"},"real":{"web_rid":"54681081079","unique_id":"32707556121qu"}}';
+  assert.strictEqual(extractIdFromResolvedTarget('https://webcast.amemv.com/reflow/1', html), '54681081079');
+  const html2 = '{\\"unique_id\\":\\"undefined\\"}...{\\"unique_id\\":\\"32707556121qu\\"}';
+  assert.strictEqual(extractIdFromResolvedTarget('https://www.iesdouyin.com/share/user/x', html2), '32707556121qu');
+});

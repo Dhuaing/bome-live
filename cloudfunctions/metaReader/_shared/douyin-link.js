@@ -8,6 +8,9 @@
  */
 const { normalizeUniqueId, isValidUniqueId } = require('./follow-record');
 
+const MAX_INPUT_LEN = 2000;
+const MAX_SHARE_URL_LEN = 512;
+
 const ALLOWED_SHARE_HOSTS = new Set([
   'v.douyin.com',
   'live.douyin.com',
@@ -30,21 +33,22 @@ const RESERVED_PATH_SLUGS = new Set([
   'undefined'
 ]);
 
+// 仅匹配 ASCII URL 字符，避免抖音分享文案里紧贴链接的中文（如 https://v.douyin.com/abc/打开抖音）被吃进路径导致 404
 const LIVE_URL_RE = /https?:\/\/live\.douyin\.com\/([\w.-]+)/i;
 const ANY_DOUYIN_URL_RE =
-  /https?:\/\/(?:v\.douyin\.com|live\.douyin\.com|webcast\.amemv\.com|www\.iesdouyin\.com|iesdouyin\.com|www\.douyin\.com|m\.douyin\.com)\/[^\s"'<>]+/i;
+  /https?:\/\/(?:v\.douyin\.com|live\.douyin\.com|webcast\.amemv\.com|www\.iesdouyin\.com|iesdouyin\.com|www\.douyin\.com|m\.douyin\.com)\/[A-Za-z0-9\-._~:/?#[\]@!$&'()*+,;=%]+/i;
 const DOUYIN_ID_LABEL_RE = /抖音号\s*[:：]\s*([\w.-]{2,64})/;
-const TRAILING_PUNCT_RE = /[，。！？、；）】》"'.,!?;:]+$/;
+const TRAILING_PUNCT_RE = /[，。！？、；）】》"'.,!?;:)\]]+$/;
 
 /**
- * 校验并规整允许云函数访问的抖音分享链接（仅允许白名单域名 + HTTPS）。
+ * 校验并规整允许云函数访问的抖音分享链接（仅允许白名单域名 + HTTPS + 长度上限）。
  * 不合规一律返回空串。
  */
 function isAllowedShareUrl(rawUrl) {
   const cleaned = String(rawUrl == null ? '' : rawUrl)
     .trim()
     .replace(TRAILING_PUNCT_RE, '');
-  if (!cleaned) return '';
+  if (!cleaned || cleaned.length > MAX_SHARE_URL_LEN) return '';
   let u;
   try {
     u = new URL(cleaned);
@@ -64,14 +68,14 @@ function isAllowedShareUrl(rawUrl) {
  * 「抖音号：xxx」文案、以及 v.douyin.com 等官方分享短链）。
  */
 function parseShareInput(raw) {
-  const text = String(raw == null ? '' : raw).trim();
+  const text = String(raw == null ? '' : raw).trim().slice(0, MAX_INPUT_LEN);
   if (!text) return { kind: 'invalid' };
 
   // 1) 文本中直接包含 live.douyin.com/{id}：无需走短链跳转
   const liveMatch = LIVE_URL_RE.exec(text);
   if (liveMatch) {
     const id = liveMatch[1].replace(TRAILING_PUNCT_RE, '');
-    if (isValidUniqueId(id) && !RESERVED_PATH_SLUGS.has(id.toLowerCase())) {
+    if (isUsableId(id)) {
       return { kind: 'uniqueId', uniqueId: id };
     }
   }
@@ -89,14 +93,14 @@ function parseShareInput(raw) {
   const labelMatch = DOUYIN_ID_LABEL_RE.exec(text);
   if (labelMatch) {
     const id = labelMatch[1].replace(TRAILING_PUNCT_RE, '');
-    if (isValidUniqueId(id)) {
+    if (isUsableId(id)) {
       return { kind: 'uniqueId', uniqueId: id };
     }
   }
 
   // 4) 回退标准裸抖音号 / live.douyin.com 前缀剥离
   const direct = normalizeUniqueId(text);
-  if (isValidUniqueId(direct)) {
+  if (isUsableId(direct)) {
     return { kind: 'uniqueId', uniqueId: direct };
   }
 
@@ -112,6 +116,8 @@ function isUsableId(candidate) {
 
 /**
  * 从短链重定向终点 URL 与 HTML 源码中提取可供 live.douyin.com/{id} 查询的 ID。
+ * HTML 内可能先出现空的 Redux 初始占位（如 "web_rid":"0" / "unique_id":"null"），
+ * 必须全局扫描跳过无效占位，避免遮蔽后方的真实数据。
  */
 function extractIdFromResolvedTarget(finalUrl, html) {
   // 1) 终点 URL 路径或查询参数
@@ -132,17 +138,19 @@ function extractIdFromResolvedTarget(finalUrl, html) {
     }
   }
 
-  // 2) 终点 HTML 内嵌 JSON（兼容普通 JSON 与 SSR 转义 JSON）
+  // 2) 终点 HTML 内嵌 JSON（兼容普通 JSON 与 SSR 转义 JSON，全局遍历跳过占位值）
   const body = String(html == null ? '' : html);
   if (body) {
     const patterns = [
-      /\\?"web_rid\\?"\s*:\s*\\?"([\w.-]+)\\?"/,
-      /\\?"unique_id\\?"\s*:\s*\\?"([\w.-]+)\\?"/,
-      /\\?"display_id\\?"\s*:\s*\\?"([\w.-]+)\\?"/
+      /\\?"web_rid\\?"\s*:\s*\\?"([\w.-]+)\\?"/g,
+      /\\?"unique_id\\?"\s*:\s*\\?"([\w.-]+)\\?"/g,
+      /\\?"display_id\\?"\s*:\s*\\?"([\w.-]+)\\?"/g
     ];
     for (const re of patterns) {
-      const m = re.exec(body);
-      if (m && isUsableId(m[1])) return m[1];
+      let m;
+      while ((m = re.exec(body)) !== null) {
+        if (isUsableId(m[1])) return m[1];
+      }
     }
   }
 
@@ -150,6 +158,8 @@ function extractIdFromResolvedTarget(finalUrl, html) {
 }
 
 module.exports = {
+  MAX_INPUT_LEN,
+  MAX_SHARE_URL_LEN,
   ALLOWED_SHARE_HOSTS,
   isAllowedShareUrl,
   parseShareInput,

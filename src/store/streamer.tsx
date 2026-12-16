@@ -1,8 +1,10 @@
-import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
+import React, { createContext, useContext, useState, useEffect, useCallback, useRef } from 'react';
 import Taro from '@tarojs/taro';
 import { cloudFollowRepository } from '@/services/streamer';
 import type { FollowTarget, FollowedStreamer } from '@/services/streamer';
 import { isValidUniqueId, buildFollowRecord } from '@/utils/followRecord';
+
+export type FollowOutcome = 'added' | 'already' | 'failed';
 
 interface StreamerStore {
   /** 关注的主播完整记录（服务端持久化） */
@@ -11,6 +13,11 @@ interface StreamerStore {
   followedIds: string[];
   loading: boolean;
   isFollowed: (uniqueId?: string) => boolean;
+  /**
+   * 仅关注（严格幂等，永不反向取关）：
+   * 即使在异步解析期间关注列表并发更新，也绝不会把「添加主播」误变成「取消关注」。
+   */
+  followStreamer: (target: FollowTarget) => Promise<FollowOutcome>;
   /** 返回 true 表示服务端写入成功，false 表示校验未通过 / 重复点击 / 写入失败并已回滚 */
   toggleFollow: (target: FollowTarget) => Promise<boolean>;
   refreshFollows: () => Promise<void>;
@@ -26,6 +33,9 @@ export const StreamerProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   const [followedIds, setFollowedIds] = useState<string[]>([]);
   // 初始为 true：首帧还没拉到数据，不应被当成"确实没有关注"
   const [loading, setLoading] = useState(true);
+  // 始终指向最新关注集合，避免异步 await 后的过期闭包把已关注主播误判为未关注
+  const followedIdsRef = useRef<string[]>([]);
+  followedIdsRef.current = followedIds;
 
   const refreshFollows = useCallback(async () => {
     setLoading(true);
@@ -50,6 +60,39 @@ export const StreamerProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     (uniqueId?: string) => !!uniqueId && followedIds.includes(uniqueId),
     [followedIds]
   );
+
+  const followStreamer = useCallback(async (target: FollowTarget): Promise<FollowOutcome> => {
+    const uniqueId = String(target?.uniqueId || '').trim();
+    if (!isValidUniqueId(uniqueId)) {
+      Taro.showToast({ title: '该主播未接入抖音号', icon: 'none' });
+      return 'failed';
+    }
+    if (followedIdsRef.current.includes(uniqueId)) {
+      return 'already';
+    }
+    if (pendingFollows.has(uniqueId)) return 'failed';
+    pendingFollows.add(uniqueId);
+
+    setFollowedIds((prev) => (prev.includes(uniqueId) ? prev : [...prev, uniqueId]));
+    setFollows((prev) =>
+      prev.some((f) => f.uniqueId === uniqueId)
+        ? prev
+        : [...prev, buildFollowRecord({ ...target, uniqueId }, null) as FollowedStreamer]
+    );
+
+    try {
+      await cloudFollowRepository.follow({ ...target, uniqueId });
+      return 'added';
+    } catch (e: any) {
+      console.error('[StreamerStore] followStreamer failed:', e);
+      setFollowedIds((prev) => prev.filter((x) => x !== uniqueId));
+      setFollows((prev) => prev.filter((f) => f.uniqueId !== uniqueId));
+      Taro.showToast({ title: e?.message || '操作失败', icon: 'none' });
+      return 'failed';
+    } finally {
+      pendingFollows.delete(uniqueId);
+    }
+  }, []);
 
   const toggleFollow = useCallback(
     async (target: FollowTarget): Promise<boolean> => {
@@ -120,7 +163,9 @@ export const StreamerProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   );
 
   return (
-    <StreamerContext.Provider value={{ follows, followedIds, loading, isFollowed, toggleFollow, refreshFollows }}>
+    <StreamerContext.Provider
+      value={{ follows, followedIds, loading, isFollowed, followStreamer, toggleFollow, refreshFollows }}
+    >
       {children}
     </StreamerContext.Provider>
   );

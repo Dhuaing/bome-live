@@ -16,6 +16,7 @@ const { formatCount, formatDuration, formatMinutes, formatLastLive } = require('
 const { describeQuota, isLowQuota } = require('../src/utils/quota');
 const { normalizeNavBarMetrics, DEFAULT_NAV_BAR } = require('../src/utils/navBarMetrics');
 const { parseDouyinInput, detectClipboardDouyin } = require('../src/utils/douyinShare');
+const { mergeLastLiveMap, MAX_LAST_LIVE_ENTRIES } = require('../src/utils/lastLiveMerge');
 
 const FOLLOW = {
   id: '123',
@@ -305,8 +306,42 @@ test('parseDouyinInput & detectClipboardDouyin：支持短链与分享文案，�
   const idRes = detectClipboardDouyin('54681081079');
   assert.strictEqual(idRes.kind, 'uniqueId');
 
-  // 普通英文词或中文句子不应触发剪贴板弹窗
+  // 普通英文词、中文句子或 6 位短信验证码不应触发剪贴板弹窗
   assert.strictEqual(detectClipboardDouyin('hello_world').kind, 'invalid');
   assert.strictEqual(detectClipboardDouyin('今天晚上吃什么').kind, 'invalid');
+  assert.strictEqual(detectClipboardDouyin('482910').kind, 'invalid');
   assert.strictEqual(detectClipboardDouyin('https://github.com/Dhuaing/bome-live').kind, 'invalid');
+
+  // 紧贴中文无空格的抖音短链也能精准提取
+  const glued = parseDouyinInput('复制打开https://v.douyin.com/iY3xK9Ab/打开抖音');
+  assert.strictEqual(glued.kind, 'shareUrl');
+  assert.strictEqual(glued.url, 'https://v.douyin.com/iY3xK9Ab/');
+});
+
+// ── 本地最近开播时间表纯合并逻辑 ──
+
+test('mergeLastLiveMap：只保留更新的有效时间、忽略未来值，并在超上限时按最新裁剪', () => {
+  const now = 1_700_000_000_000;
+  const r1 = mergeLastLiveMap({ a: 5000 }, {
+    a: { liveStartTime: 4000 }, // 更旧，不覆盖
+    b: { liveStartTime: 9000 }, // 新增
+    c: { liveStartTime: now + 60 * 60 * 1000 } // 异常未来时间，忽略
+  }, now);
+  assert.strictEqual(r1.changed, true);
+  assert.deepStrictEqual(r1.next, { a: 5000, b: 9000 });
+
+  // 无变更时返回原引用且 changed=false
+  const r2 = mergeLastLiveMap(r1.next, { a: { liveStartTime: 3000 }, b: { liveStartTime: 9000 } }, now);
+  assert.strictEqual(r2.changed, false);
+  assert.strictEqual(r2.next, r1.next);
+
+  // 超过上限裁剪，保留最新 MAX_LAST_LIVE_ENTRIES 条
+  const many = {};
+  for (let i = 1; i <= MAX_LAST_LIVE_ENTRIES + 5; i++) {
+    many[`u${i}`] = { liveStartTime: i * 1000 };
+  }
+  const r3 = mergeLastLiveMap({}, many, now);
+  assert.strictEqual(Object.keys(r3.next).length, MAX_LAST_LIVE_ENTRIES);
+  assert.strictEqual(r3.next.u1, undefined);
+  assert.strictEqual(r3.next[`u${MAX_LAST_LIVE_ENTRIES + 5}`], (MAX_LAST_LIVE_ENTRIES + 5) * 1000);
 });

@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { View, Text, Image, Input } from '@tarojs/components';
-import Taro, { useDidShow, usePullDownRefresh, useShareAppMessage, useShareTimeline } from '@tarojs/taro';
+import Taro, { useDidHide, useDidShow, usePullDownRefresh, useShareAppMessage, useShareTimeline } from '@tarojs/taro';
 import classnames from 'classnames';
 import type { Streamer } from '@/types/streamer';
 import { formatCount, formatLastLive } from '@/utils/time';
@@ -30,7 +30,7 @@ function healthBadge(health: HealthSummary | null | undefined) {
 }
 
 const HomePage: React.FC = () => {
-  const { isFollowed, toggleFollow } = useStreamerStore();
+  const { isFollowed, followStreamer } = useStreamerStore();
   const { list, refresh, setStatus, loading } = useFollowsWithStatus();
   const nav = getNavBarMetrics();
   const canNotify = SUBS_TEMPLATE_ID !== '';
@@ -51,11 +51,21 @@ const HomePage: React.FC = () => {
   const notifyBusyRef = useRef(false);
   const dismissedClipRef = useRef('');
   const notifyPromptShownRef = useRef(false);
+  const sheetOpenRef = useRef(false);
+  const clipTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const clearClipTimer = () => {
+    if (clipTimerRef.current !== null) {
+      clearTimeout(clipTimerRef.current);
+      clipTimerRef.current = null;
+    }
+  };
 
   useEffect(() => {
     aliveRef.current = true;
     return () => {
       aliveRef.current = false;
+      clearClipTimer();
     };
   }, []);
 
@@ -71,6 +81,13 @@ const HomePage: React.FC = () => {
   const quotaView = describeQuota(quota);
   const quotaDisplay = quota && Number.isFinite(quota.quota) && quota.quota > 0 ? Math.floor(quota.quota) : 0;
   const lowQuota = canNotify && isLowQuota(quota);
+
+  // 跨页或在抽屉内补够额度后，自动消隐低额度提示条
+  useEffect(() => {
+    if (topupPrompt === 'low' && !lowQuota) {
+      setTopupPrompt(null);
+    }
+  }, [topupPrompt, lowQuota]);
 
   const refreshHealth = async () => {
     const seq = ++healthSeq.current;
@@ -124,6 +141,10 @@ const HomePage: React.FC = () => {
         }
       }
     }
+  });
+
+  useDidHide(() => {
+    clearClipTimer();
   });
 
   useShareAppMessage(() => ({
@@ -191,13 +212,22 @@ const HomePage: React.FC = () => {
     }
   };
 
+  const closeSheet = () => {
+    sheetOpenRef.current = false;
+    clearClipTimer();
+    setSheetOpen(false);
+  };
+
   const openSheet = () => {
+    sheetOpenRef.current = true;
     setSheetOpen(true);
-    setTimeout(() => {
-      if (!aliveRef.current) return;
+    clearClipTimer();
+    clipTimerRef.current = setTimeout(() => {
+      clipTimerRef.current = null;
+      if (!aliveRef.current || !sheetOpenRef.current) return;
       Taro.getClipboardData({
         success: (res) => {
-          if (!aliveRef.current) return;
+          if (!aliveRef.current || !sheetOpenRef.current) return;
           const raw = String(res?.data || '').trim();
           if (!raw || raw === dismissedClipRef.current) {
             setClipHint(null);
@@ -250,7 +280,15 @@ const HomePage: React.FC = () => {
         Taro.showToast({ title: '未能识别主播抖音号', icon: 'none' });
         return;
       }
-      if (isFollowed(resolvedId)) {
+      // 使用严格幂等的 followStreamer：即使 await 期间关注列表并发更新也永不反向取关
+      const outcome = await followStreamer({
+        uniqueId: resolvedId,
+        name: info.nickname || resolvedId,
+        avatar: info.avatar,
+        roomUrl: info.roomUrl
+      });
+      if (outcome === 'failed') return;
+      if (outcome === 'already') {
         if (aliveRef.current) {
           dismissedClipRef.current = parsed.rawText;
           setClipHint(null);
@@ -258,19 +296,12 @@ const HomePage: React.FC = () => {
         Taro.showToast({ title: '已经关注过了', icon: 'none' });
         return;
       }
-      const ok = await toggleFollow({
-        uniqueId: resolvedId,
-        name: info.nickname || resolvedId,
-        avatar: info.avatar,
-        roomUrl: info.roomUrl
-      });
-      if (!ok) return;
       setStatus(resolvedId, info);
       if (aliveRef.current) {
         dismissedClipRef.current = parsed.rawText;
         setClipHint(null);
         setInput('');
-        setSheetOpen(false);
+        closeSheet();
       }
       Taro.showToast({ title: '关注成功', icon: 'success' });
     } catch (e: any) {
@@ -496,7 +527,7 @@ const HomePage: React.FC = () => {
 
       {/* 快速添加与提醒额度半屏白抽屉 */}
       {sheetOpen && (
-        <View className={styles.sheetMask} catchMove onClick={() => setSheetOpen(false)}>
+        <View className={styles.sheetMask} catchMove onClick={closeSheet}>
           <View className={styles.sheetPanel} onClick={(e) => e.stopPropagation()}>
             <View className={styles.sheetHandle} />
             <View className={styles.sheetAddRow}>

@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { View, Text, Input, Image } from '@tarojs/components';
-import Taro, { useDidShow } from '@tarojs/taro';
+import Taro, { useDidHide, useDidShow } from '@tarojs/taro';
 import classnames from 'classnames';
 import type { Streamer } from '@/types/streamer';
 import { useStreamerStore } from '@/store/streamer';
@@ -19,7 +19,7 @@ import Skeleton from '@/components/Skeleton';
 import styles from './index.module.scss';
 
 const SubscribePage: React.FC = () => {
-  const { isFollowed, toggleFollow } = useStreamerStore();
+  const { isFollowed, followStreamer, toggleFollow } = useStreamerStore();
   const nav = getNavBarMetrics();
   const [input, setInput] = useState('');
   const [focused, setFocused] = useState(false);
@@ -42,6 +42,14 @@ const SubscribePage: React.FC = () => {
   const notifyBusyRef = useRef(false);
   const clipCheckedRef = useRef(false);
   const dismissedClipRef = useRef('');
+  const clipTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const clearClipTimer = () => {
+    if (clipTimerRef.current !== null) {
+      clearTimeout(clipTimerRef.current);
+      clipTimerRef.current = null;
+    }
+  };
 
   const markAvatarFailed = (url?: string) => {
     if (!url) return;
@@ -68,6 +76,7 @@ const SubscribePage: React.FC = () => {
     })();
     return () => {
       aliveRef.current = false;
+      clearClipTimer();
     };
     // 仅页面首次挂载时静默补攒
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -78,10 +87,16 @@ const SubscribePage: React.FC = () => {
     if (canNotify) refreshQuota();
   });
 
+  useDidHide(() => {
+    clearClipTimer();
+  });
+
   const checkClipboardOnce = () => {
     if (clipCheckedRef.current) return;
     clipCheckedRef.current = true;
-    setTimeout(() => {
+    clearClipTimer();
+    clipTimerRef.current = setTimeout(() => {
+      clipTimerRef.current = null;
       if (!aliveRef.current) return;
       Taro.getClipboardData({
         success: (res) => {
@@ -139,7 +154,15 @@ const SubscribePage: React.FC = () => {
         Taro.showToast({ title: '未能识别主播抖音号', icon: 'none' });
         return;
       }
-      if (isFollowed(resolvedId)) {
+      // 使用严格幂等的 followStreamer：即使 await 期间关注列表并发更新也永不反向取关
+      const outcome = await followStreamer({
+        uniqueId: resolvedId,
+        name: info.nickname || resolvedId,
+        avatar: info.avatar,
+        roomUrl: info.roomUrl
+      });
+      if (outcome === 'failed') return;
+      if (outcome === 'already') {
         if (aliveRef.current) {
           dismissedClipRef.current = parsed.rawText;
           setClipHint(null);
@@ -147,13 +170,6 @@ const SubscribePage: React.FC = () => {
         Taro.showToast({ title: '已经关注过了', icon: 'none' });
         return;
       }
-      const ok = await toggleFollow({
-        uniqueId: resolvedId,
-        name: info.nickname || resolvedId,
-        avatar: info.avatar,
-        roomUrl: info.roomUrl
-      });
-      if (!ok) return;
       setStatus(resolvedId, info);
       if (aliveRef.current) {
         dismissedClipRef.current = parsed.rawText;

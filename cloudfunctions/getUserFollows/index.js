@@ -55,18 +55,21 @@ async function listAllFollows(openid) {
  */
 async function loadLastLiveMap(openid, uniqueIds) {
   const map = {}
-  if (!openid || !uniqueIds.length) return map
+  const deduped = Array.from(new Set((uniqueIds || []).filter(Boolean)))
+  if (!openid || !deduped.length) return map
+  const prefix = `${openid}__`
   try {
-    for (let i = 0; i < uniqueIds.length; i += PAGE_SIZE) {
-      const slice = uniqueIds.slice(i, i + PAGE_SIZE)
-      const docIds = slice.map((u) => `${openid}__${u}`)
+    for (let i = 0; i < deduped.length; i += PAGE_SIZE) {
+      const slice = deduped.slice(i, i + PAGE_SIZE)
+      const docIds = slice.map((u) => `${prefix}${u}`)
       const res = await db
         .collection(STATE_COLLECTION)
         .where({ _id: _.in(docIds) })
         .limit(PAGE_SIZE)
         .get()
       for (const doc of (res && res.data) || []) {
-        const uid = doc.uniqueId || String(doc._id || '').slice(openid.length + 2)
+        const rawId = String(doc._id || '')
+        const uid = doc.uniqueId || (rawId.startsWith(prefix) ? rawId.slice(prefix.length) : '')
         const ts = Math.max(Number(doc.sessionKey || 0), Number(doc.lastPushAt || 0))
         if (uid && Number.isFinite(ts) && ts > 0) {
           map[uid] = Math.max(map[uid] || 0, ts)

@@ -81,18 +81,33 @@ function readResponse(res) {
   })
 }
 
-/** 重定向时合并 cookie 并递归请求（带次数上限，防重定向环） */
+/** 重定向时合并 cookie 并递归请求（带次数上限、白名单域名校验与跨域防 Cookie 泄漏） */
 function followRedirect(url, options, res, headers) {
+  // 立即排空 302 响应流释放底层 socket，避免连接占用直至超时
+  res.resume()
   const count = (options._redirectCount || 0) + 1
   if (count > MAX_REDIRECTS) {
     return Promise.reject(new Error(`重定向超过 ${MAX_REDIRECTS} 次，视为异常`))
   }
   const location = res.headers.location
-  const redirectUrl = location.startsWith('http') ? location : new URL(url).origin + location
+  let redirectUrl = ''
+  try {
+    redirectUrl = new URL(location, url).toString()
+  } catch {
+    return Promise.reject(new Error('重定向目标地址格式非法'))
+  }
+  const safeUrl = isAllowedShareUrl(redirectUrl)
+  if (!safeUrl) {
+    return Promise.reject(new Error('重定向目标不在抖音官方域名白名单内，已拒绝'))
+  }
+  const sameHost = new URL(url).hostname.toLowerCase() === new URL(safeUrl).hostname.toLowerCase()
   const newCookies = (res.headers['set-cookie'] || []).map((c) => c.split(';')[0]).join('; ')
-  const existing = headers['Cookie'] || ''
-  const cookie = existing ? `${existing}; ${newCookies}` : newCookies
-  return httpRequest(redirectUrl, { ...options, _redirectCount: count, headers: { ...headers, Cookie: cookie } })
+  const existing = sameHost ? (headers['Cookie'] || '') : ''
+  const nextHeaders = { ...headers }
+  const mergedCookie = [existing, newCookies].filter(Boolean).join('; ')
+  if (mergedCookie) nextHeaders['Cookie'] = mergedCookie
+  else delete nextHeaders['Cookie']
+  return httpRequest(safeUrl, { ...options, _redirectCount: count, headers: nextHeaders })
 }
 
 /** 是否应当跟随重定向 */
@@ -118,6 +133,16 @@ function httpRequest(url, options = {}) {
       (res) => {
         if (shouldFollow(res, options)) {
           return resolve(followRedirect(url, options, res, headers))
+        }
+        // 显式关闭自动重定向时遇到 3xx，直接排空流返回 header/location，不白拉重定向响应体
+        if (options.followRedirects === 0 && REDIRECT_CODES.includes(res.statusCode) && res.headers.location) {
+          res.resume()
+          return resolve({
+            statusCode: res.statusCode,
+            body: '',
+            headers: res.headers,
+            setCookies: res.headers['set-cookie'] || []
+          })
         }
         readResponse(res).then(resolve, reject)
       }
@@ -290,10 +315,19 @@ async function resolveShareUrlToUniqueId(rawUrl) {
 
     if (REDIRECT_CODES.includes(res.statusCode) && res.headers.location) {
       const loc = res.headers.location
-      const resolved = loc.startsWith('http') ? loc : new URL(loc, currentUrl).toString()
+      let resolved = ''
+      try {
+        resolved = new URL(loc, currentUrl).toString()
+      } catch {
+        throw new Error('分享链接重定向地址异常，请直接输入抖音号')
+      }
       const safeNext = isAllowedShareUrl(resolved)
       if (!safeNext) {
         throw new Error('分享链接跳转到非抖音域名，已拒绝解析')
+      }
+      // 跨域跳转不沿用上一域名 Cookie，避免多余头信息与潜在串域
+      if (new URL(currentUrl).hostname.toLowerCase() !== new URL(safeNext).hostname.toLowerCase()) {
+        cookie = ''
       }
       currentUrl = safeNext
       continue

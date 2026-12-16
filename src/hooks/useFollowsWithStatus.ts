@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useStreamerStore } from '@/store/streamer';
 import { mergeStreamerList, toUniqueIds } from './streamerMerge';
 import { useStatusMap } from './useStatusMap';
@@ -29,6 +29,8 @@ interface UseFollowsWithStatusResult {
 export function useFollowsWithStatus(interval = 60000): UseFollowsWithStatusResult {
   const { follows, loading: followsLoading } = useStreamerStore();
   const [lastLiveMap, setLastLiveMap] = useState<Record<string, number>>(() => readLastLiveMap());
+  const lastLiveRef = useRef(lastLiveMap);
+  lastLiveRef.current = lastLiveMap;
 
   // 用字符串做依赖，避免数组引用变化导致反复拉取
   const uniqueIdsKey = useMemo(() => toUniqueIds(follows).join(','), [follows]);
@@ -44,13 +46,14 @@ export function useFollowsWithStatus(interval = 60000): UseFollowsWithStatusResu
     refreshKey: `${uniqueIdsKey}#${refreshKey}`
   });
 
-  // 只要拿到带 liveStartTime 的真实状态（含离线房间的上次开播时间），刷新本地最近开播缓存
+  // 拿到带 liveStartTime 的真实状态时刷新本地缓存（副作用放在 updater 外部，兼容 React 严格模式）
   useEffect(() => {
-    setLastLiveMap((prev) => {
-      const { next, changed } = mergeLastLiveMap(prev, statuses);
-      if (changed) saveLastLiveMap(next);
-      return next;
-    });
+    const { next, changed } = mergeLastLiveMap(lastLiveRef.current, statuses);
+    if (changed) {
+      lastLiveRef.current = next;
+      saveLastLiveMap(next);
+      setLastLiveMap(next);
+    }
   }, [statuses]);
 
   const list = useMemo(
