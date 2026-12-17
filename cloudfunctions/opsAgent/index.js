@@ -10,6 +10,7 @@
 //   ADMIN_OPENIDS           允许手动调用的管理员 openid 白名单（逗号分隔）；服务端调用默认放行
 const cloud = require('wx-server-sdk')
 const https = require('https')
+const net = require('net')
 
 cloud.init({ env: cloud.DYNAMIC_CURRENT_ENV })
 const db = cloud.database()
@@ -17,8 +18,12 @@ const db = cloud.database()
 const STATE_COLLECTION = 'watchState'
 const OPS_AGENT_DOC = 'meta__ops_agent'
 const INCIDENTS_DOC = 'meta__incidents'
-const AGENT_BUDGET_MS = 45 * 1000
+// 60s SCF 硬超时下留足 22s 余量给落库、解锁与可选 Webhook（避免硬杀丢写）
+const AGENT_BUDGET_MS = 38 * 1000
+const IN_FLIGHT_LOCK_MS = 60 * 1000
 const MAX_HTTP_BODY_BYTES = 2 * 1024 * 1024
+const VALID_GITHUB_REPO = /^[\w.-]+\/[\w.-]+$/
+const VALID_STREAM_FAIL_TYPE = /^stream-fail:[\w.-]+$/
 
 const { readDocOrNull } = require('./_shared/state-doc')
 const { summarizeHealth } = require('./_shared/watchdog')
@@ -26,12 +31,49 @@ const { isValidUniqueId } = require('./_shared/follow-record')
 const { queryByUniqueId } = require('./_shared/douyin-ssr')
 const { withTimeout } = require('./_shared/concurrency')
 const {
+  toSingleLine,
+  normalizeFingerprint,
+  isSevereEnoughForIssue,
   routeEvent,
   canOpenGithubIssue,
   createOpsHarness,
   runAgentLoop,
   mergeAgentHistory
 } = require('./_shared/ops-agent-core')
+
+/** 脱敏错误信息中的密钥/令牌（防上游报错回显泄漏进 meta__ops_agent） */
+function redactSecrets(text) {
+  return toSingleLine(
+    String(text == null ? '' : text)
+      .replace(/Bearer\s+[A-Za-z0-9._-]+/gi, 'Bearer [REDACTED]')
+      .replace(/\b(?:sk|ghp|gho|ghu|ghs|ghr|github_pat)[_-][A-Za-z0-9._-]{8,}\b/gi, '[REDACTED_TOKEN]'),
+    200
+  )
+}
+
+/** 拦截私网 / 回环 / 链路本地主机，防出站 SSRF */
+function isPrivateHost(hostname) {
+  const host = String(hostname || '').trim().toLowerCase().replace(/^\[|\]$/g, '')
+  if (!host) return true
+  if (host === 'localhost' || host.endsWith('.localhost') || host.endsWith('.local')) return true
+  const ipVer = net.isIP(host)
+  if (ipVer === 4) {
+    const parts = host.split('.').map(Number)
+    if (parts[0] === 0 || parts[0] === 10 || parts[0] === 127) return true
+    if (parts[0] === 169 && parts[1] === 254) return true
+    if (parts[0] === 172 && parts[1] >= 16 && parts[1] <= 31) return true
+    if (parts[0] === 192 && parts[1] === 168) return true
+    if (parts[0] === 100 && parts[1] >= 64 && parts[1] <= 127) return true
+    return false
+  }
+  if (ipVer === 6) {
+    if (host === '::1' || host === '::') return true
+    if (host.startsWith('fc') || host.startsWith('fd') || host.startsWith('fe80')) return true
+    if (host.startsWith('::ffff:')) return isPrivateHost(host.slice(7))
+    return false
+  }
+  return false
+}
 
 /** 管理员白名单（服务端调用 OPENID 为空时放行，拒绝普通小程序用户消耗 Token） */
 function isAuthorizedCaller() {
@@ -48,7 +90,12 @@ function isAuthorizedCaller() {
   return { ok: true, caller: `admin:${OPENID.slice(0, 6)}…` }
 }
 
-/** 轻量 HTTPS JSON POST（Node 内置 https，零三方依赖，带响应体上限与超时） */
+/**
+ * 轻量 HTTPS JSON POST（Node 内置 https，零三方依赖）：
+ * - Buffer.concat 整体 UTF-8 解码（防中文跨包拆字节乱码）
+ * - 硬墙钟超时 + 空闲超时双保险（防慢速滴答响应拖死 60s SCF）
+ * - 响应体上限 2MB + 拒绝凭据内嵌 URL 与私网地址
+ */
 function httpsJsonPost(urlStr, payload, headers = {}, timeoutMs = 15000) {
   return new Promise((resolve, reject) => {
     let urlObj
@@ -60,16 +107,32 @@ function httpsJsonPost(urlStr, payload, headers = {}, timeoutMs = 15000) {
     if (urlObj.protocol !== 'https:') {
       return reject(new Error('仅允许 HTTPS 出站请求'))
     }
+    if (urlObj.username || urlObj.password) {
+      return reject(new Error('禁止在 URL 中内嵌凭据'))
+    }
+    if (isPrivateHost(urlObj.hostname)) {
+      return reject(new Error('禁止访问私网或回环地址'))
+    }
+
+    const effectiveTimeout = Math.max(1000, Math.floor(Number(timeoutMs) || 15000))
     const bodyBuf = Buffer.from(JSON.stringify(payload), 'utf8')
     let settled = false
+    let req = null
+    const wallTimer = setTimeout(() => {
+      if (req) req.destroy()
+      finish(new Error(`HTTPS 请求总耗时超时（>${effectiveTimeout}ms）`))
+    }, effectiveTimeout)
+    if (wallTimer.unref) wallTimer.unref()
+
     const finish = (err, val) => {
       if (settled) return
       settled = true
+      clearTimeout(wallTimer)
       if (err) reject(err)
       else resolve(val)
     }
 
-    const req = https.request(
+    req = https.request(
       {
         hostname: urlObj.hostname,
         port: urlObj.port || 443,
@@ -83,19 +146,21 @@ function httpsJsonPost(urlStr, payload, headers = {}, timeoutMs = 15000) {
         }
       },
       (res) => {
-        let data = ''
+        const chunks = []
         let bytes = 0
         res.on('error', (e) => finish(e))
         res.on('data', (chunk) => {
-          bytes += chunk.length
+          const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)
+          bytes += buf.length
           if (bytes > MAX_HTTP_BODY_BYTES) {
             res.destroy()
             finish(new Error('HTTP 响应体超过上限'))
             return
           }
-          data += chunk
+          chunks.push(buf)
         })
         res.on('end', () => {
+          const data = Buffer.concat(chunks).toString('utf8')
           let json = null
           try { json = data ? JSON.parse(data) : null } catch { json = null }
           finish(null, { statusCode: res.statusCode, body: data, json })
@@ -104,28 +169,161 @@ function httpsJsonPost(urlStr, payload, headers = {}, timeoutMs = 15000) {
     )
 
     req.on('error', (e) => finish(e))
-    req.setTimeout(timeoutMs, () => {
+    req.setTimeout(effectiveTimeout, () => {
       req.destroy()
-      finish(new Error(`HTTPS 请求超时（>${timeoutMs}ms）`))
+      finish(new Error(`HTTPS 请求空闲超时（>${effectiveTimeout}ms）`))
     })
     req.write(bodyBuf)
     req.end()
   })
 }
 
-async function writeStateDoc(docId, data) {
-  const coll = db.collection(STATE_COLLECTION)
-  const r = await coll.doc(docId).update({ data })
-  if (r && r.stats && r.stats.updated > 0) return
+function updatedCount(res) {
+  return (res && res.stats && Number(res.stats.updated)) || 0
+}
+
+/**
+ * 经校验的状态文档写入（对齐 watchLive/putStateDoc，坑 #6 & #16）：
+ * - 绝不用静默 updated===0 的 update 吞掉 add 异常；
+ * - 支持 replaceFields（通过 db.command.set 整对象替换），避免 CloudBase update 局部合并导致删除键失效。
+ */
+async function writeStateDoc(docId, data, { database = db, replaceFields = [] } = {}) {
+  const coll = database.collection(STATE_COLLECTION)
+  const _ = database.command
+  const buildUpdateData = () => {
+    const out = { ...data }
+    if (_ && typeof _.set === 'function') {
+      for (const field of replaceFields) {
+        if (Object.prototype.hasOwnProperty.call(out, field) && out[field] !== undefined) {
+          out[field] = _.set(out[field])
+        }
+      }
+    }
+    return out
+  }
+
+  const existing = await readDocOrNull(database, STATE_COLLECTION, docId)
+  if (existing) {
+    const res = await coll.doc(docId).update({ data: buildUpdateData() })
+    if (updatedCount(res) > 0) return
+    if (await readDocOrNull(database, STATE_COLLECTION, docId)) return
+  }
   try {
     await coll.add({ data: { _id: docId, ...data } })
-  } catch {
-    await coll.doc(docId).update({ data })
+  } catch (addErr) {
+    let res
+    try {
+      res = await coll.doc(docId).update({ data: buildUpdateData() })
+    } catch {
+      throw addErr
+    }
+    if (updatedCount(res) > 0) return
+    if (await readDocOrNull(database, STATE_COLLECTION, docId)) return
+    throw addErr
   }
 }
 
-/** 读取云端健康与事故全貌（不含用户 PII） */
-async function readOpsSnapshot() {
+/**
+ * 抢占并发执行锁（CAS，防 guardian + watchLive + 手动调用并发双跑/双提 Issue）。
+ */
+async function acquireAgentLock(now, { database = db } = {}) {
+  const coll = database.collection(STATE_COLLECTION)
+  const _ = database.command
+  const token = `${now.toString(36)}x${Math.floor(Math.random() * 1e9).toString(36)}`
+  const inFlightUntil = now + IN_FLIGHT_LOCK_MS
+
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const prev = await readDocOrNull(database, STATE_COLLECTION, OPS_AGENT_DOC)
+    if (prev && Number(prev.inFlightUntil) > now) {
+      return { ok: false, reason: 'in-flight' }
+    }
+    if (!prev) {
+      try {
+        await coll.add({
+          data: {
+            _id: OPS_AGENT_DOC,
+            inFlightUntil,
+            inFlightToken: token,
+            lastRunAt: 0,
+            history: [],
+            issueHistory: {},
+            updatedAt: now
+          }
+        })
+        return { ok: true, token }
+      } catch {
+        continue
+      }
+    }
+    const cond = prev.inFlightUntil === undefined || prev.inFlightUntil === null
+      ? { inFlightUntil: _.exists(false) }
+      : { inFlightUntil: Number(prev.inFlightUntil) || 0 }
+    const r = await coll
+      .where({ _id: OPS_AGENT_DOC, ...cond })
+      .update({ data: { inFlightUntil, inFlightToken: token } })
+    if (updatedCount(r) > 0) return { ok: true, token }
+  }
+  return { ok: false, reason: 'lock-contention' }
+}
+
+/** 释放并发锁（仅释放自己持有的 token） */
+async function releaseAgentLock(token, { database = db } = {}) {
+  if (!token) return
+  try {
+    await database
+      .collection(STATE_COLLECTION)
+      .where({ _id: OPS_AGENT_DOC, inFlightToken: token })
+      .update({ data: { inFlightUntil: 0, inFlightToken: '' } })
+  } catch (e) {
+    console.warn('[opsAgent] 释放并发锁失败（将由 60s 过期兜底）:', e && e.message)
+  }
+}
+
+/**
+ * 乐观 CAS 消警（最多重试 3 次）：
+ * 防止在 read → map → write 窗口内覆盖 watchLive / notifyQuota / guardian 并发写入的新事故。
+ */
+async function resolveIncidentWithCas(targetType, note, { database = db, nowFn = Date.now } = {}) {
+  const coll = database.collection(STATE_COLLECTION)
+  const _ = database.command
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const doc = await readDocOrNull(database, STATE_COLLECTION, INCIDENTS_DOC)
+    const list = (doc && Array.isArray(doc.list)) ? doc.list : []
+    const now = nowFn()
+    let resolvedCount = 0
+    const nextList = list.map((item) => {
+      if (item && item.type === targetType && item.level !== 'resolved') {
+        resolvedCount += 1
+        return {
+          ...item,
+          level: 'resolved',
+          resolvedAt: now,
+          resolvedBy: 'opsAgent',
+          resolutionNote: toSingleLine(note || '探针复测已恢复', 120)
+        }
+      }
+      return item
+    })
+    if (resolvedCount === 0) {
+      return { ok: false, error: `未找到未办的 ${targetType} 事故` }
+    }
+    const prevUpdatedAt = doc && doc.updatedAt
+    const cond = prevUpdatedAt === undefined || prevUpdatedAt === null
+      ? { updatedAt: _.exists(false) }
+      : { updatedAt: prevUpdatedAt }
+    const nextUpdatedAt = prevUpdatedAt === now ? now + 1 : now
+    const res = await coll
+      .where({ _id: INCIDENTS_DOC, ...cond })
+      .update({ data: { list: nextList, updatedAt: nextUpdatedAt } })
+    if (updatedCount(res) > 0) {
+      return { ok: true, resolvedCount, type: targetType }
+    }
+  }
+  return { ok: false, error: '并发写入冲突，消警未落库（下次巡检将重试）' }
+}
+
+/** 读取云端健康与事故全貌（不含用户 PII；严格区分读失败与文档不存在，坑 #18） */
+async function readOpsSnapshot({ database = db, justHealedWatch = false } = {}) {
   const ids = [
     'meta__pacing',
     'meta__metrics',
@@ -136,25 +334,49 @@ async function readOpsSnapshot() {
     'meta__audit',
     OPS_AGENT_DOC
   ]
-  const results = await Promise.allSettled(ids.map((id) => readDocOrNull(db, STATE_COLLECTION, id)))
+  const results = await Promise.allSettled(ids.map((id) => readDocOrNull(database, STATE_COLLECTION, id)))
   const docs = {}
   const readErrors = []
+  const failedIds = new Set()
   ids.forEach((id, idx) => {
-    if (results[idx].status === 'fulfilled') docs[id] = results[idx].value
-    else {
+    if (results[idx].status === 'fulfilled') {
+      docs[id] = results[idx].value
+    } else {
       docs[id] = null
-      readErrors.push({ id, error: String((results[idx].reason && results[idx].reason.message) || results[idx].reason).slice(0, 120) })
+      failedIds.add(id)
+      readErrors.push({
+        id,
+        error: toSingleLine((results[idx].reason && results[idx].reason.message) || results[idx].reason, 120)
+      })
     }
   })
 
   const now = Date.now()
-  const health = summarizeHealth({
-    now,
-    pacing: docs['meta__pacing'],
-    guardian: docs['meta__guardian'],
-    watchdog: docs['meta__watchdog'],
-    incidents: docs['meta__incidents']
-  })
+  const pacingReadable = !failedIds.has('meta__pacing')
+  const agentDocReadable = !failedIds.has(OPS_AGENT_DOC)
+
+  // 坑 #18：meta__pacing 读失败时，绝不当成「巡检从未运行」来伪造 bad / 触发假补跑
+  const health = pacingReadable
+    ? summarizeHealth({
+        now,
+        pacing: docs['meta__pacing'],
+        guardian: failedIds.has('meta__guardian') ? { at: now } : docs['meta__guardian'],
+        watchdog: docs['meta__watchdog'],
+        incidents: docs['meta__incidents']
+      })
+    : {
+        level: 'warn',
+        ok: false,
+        reasons: ['meta__pacing 读取失败（本轮跳过心跳判定与自动补跑）'],
+        heartbeatAgeMin: null,
+        guardianAgeMin: null,
+        failStreak: 0,
+        incidentsOpen: Array.isArray(docs['meta__incidents'] && docs['meta__incidents'].list)
+          ? docs['meta__incidents'].list.filter((x) => x && x.level !== 'resolved').length
+          : 0,
+        lastHealOk: null
+      }
+
   const allIncidents = Array.isArray(docs['meta__incidents'] && docs['meta__incidents'].list)
     ? docs['meta__incidents'].list
     : []
@@ -165,9 +387,12 @@ async function readOpsSnapshot() {
 
   return {
     now,
+    agentDocReadable,
     prevAgentDoc: docs[OPS_AGENT_DOC],
     snapshot: {
       at: now,
+      pacingReadable,
+      justHealedWatch: !!justHealedWatch,
       health,
       openIncidents,
       metrics: docs['meta__metrics'] || null,
@@ -178,29 +403,36 @@ async function readOpsSnapshot() {
   }
 }
 
-/** OpenAI 兼容 /chat/completions 模型适配器 */
+/** OpenAI 兼容 /chat/completions 模型适配器（支持按剩余预算夹紧超时 + 末步收敛禁工具） */
 function buildLlmCaller() {
   const apiKey = (process.env.OPS_AGENT_API_KEY || '').trim()
   if (!apiKey) return null
   const baseUrl = (process.env.OPS_AGENT_BASE_URL || 'https://api.deepseek.com/v1').trim().replace(/\/+$/, '')
   const model = (process.env.OPS_AGENT_MODEL || 'deepseek-chat').trim()
 
-  return async (messages, tools) => {
+  return async (messages, tools, opts = {}) => {
+    const remainingMs = Number(opts.remainingMs)
+    const callTimeout = Number.isFinite(remainingMs)
+      ? Math.min(15000, Math.max(3000, remainingMs - 1000))
+      : 15000
+    const body = {
+      model,
+      messages,
+      temperature: 0.2,
+      max_tokens: 700
+    }
+    if (!opts.forceFinal && Array.isArray(tools) && tools.length > 0) {
+      body.tools = tools
+      body.tool_choice = 'auto'
+    }
     const res = await httpsJsonPost(
       `${baseUrl}/chat/completions`,
-      {
-        model,
-        messages,
-        tools,
-        tool_choice: 'auto',
-        temperature: 0.2,
-        max_tokens: 700
-      },
+      body,
       { Authorization: `Bearer ${apiKey}` },
-      15000
+      callTimeout
     )
     if (res.statusCode < 200 || res.statusCode >= 300 || !res.json) {
-      throw new Error(`LLM HTTP ${res.statusCode}: ${String(res.body || '').slice(0, 160)}`)
+      throw new Error(`LLM HTTP ${res.statusCode}: ${redactSecrets(String(res.body || '').slice(0, 120))}`)
     }
     const msg = res.json.choices && res.json.choices[0] && res.json.choices[0].message
     if (!msg) throw new Error('LLM 响应缺少 choices[0].message')
@@ -234,21 +466,87 @@ async function sendWebhookIfConfigured(report) {
       5000
     )
   } catch (e) {
-    console.warn('[opsAgent] Webhook 通知失败（忽略）:', e.message)
+    console.warn('[opsAgent] Webhook 通知失败（忽略）:', redactSecrets(e && e.message))
+  }
+}
+
+/**
+ * 统一代码级写/外部策略门禁（不依赖提示词自觉，防提示词注入越权调用工具）。
+ */
+function createBeforeToolPolicy({ snapshot, justHealedWatch }) {
+  return function beforeTool(call, ctx) {
+    const trace = ctx && typeof ctx.getTrace === 'function' ? ctx.getTrace() : { probes: [], toolCalls: [] }
+
+    if (call.name === 'heal_watch_live') {
+      if (!snapshot || snapshot.pacingReadable === false) {
+        return { allow: false, reason: 'meta__pacing 读取失败，禁止基于未知状态补跑 watchLive' }
+      }
+      if (justHealedWatch) {
+        return { allow: false, reason: 'guardian 刚刚已补跑过 watchLive，跳过重复补跑' }
+      }
+      const age = snapshot.health && snapshot.health.heartbeatAgeMin
+      if (age !== null && age !== undefined && Number(age) <= 20) {
+        return { allow: false, reason: `心跳年龄 ${age} 分钟未超过 20 分钟阈值，禁止误补跑` }
+      }
+    }
+
+    if (call.name === 'resolve_transient_incident') {
+      const targetType = String((call.args && call.args.type) || '').trim()
+      if (!VALID_STREAM_FAIL_TYPE.test(targetType)) {
+        return { allow: false, reason: '仅允许自动消警合法的 stream-fail:<uniqueId> 瞬时事故' }
+      }
+      const uid = targetType.slice('stream-fail:'.length)
+      const verified = Array.isArray(trace.probes) && trace.probes.some((p) => p && p.ok === true && p.uniqueId === uid)
+      if (!verified) {
+        return { allow: false, reason: `必须先通过 probe_douyin_streamer 实测 ${uid} 恢复（ok=true）后才允许消警` }
+      }
+    }
+
+    if (call.name === 'create_github_issue') {
+      if (!isSevereEnoughForIssue(snapshot, trace)) {
+        return { allow: false, reason: '当前未满足严重故障条件（非 bad 且无核心事故/失败探针），拦截开 Issue' }
+      }
+    }
+
+    return { allow: true }
+  }
+}
+
+/** 立即把刚建好的 Issue 指纹持久化，防后续步骤超时丢失 24h 去重记录 */
+async function persistIssueDedupEarly(fp, url, { database = db } = {}) {
+  if (!fp || !url) return
+  try {
+    await database
+      .collection(STATE_COLLECTION)
+      .doc(OPS_AGENT_DOC)
+      .update({
+        data: {
+          [`issueHistory.${fp}`]: { at: Date.now(), url }
+        }
+      })
+  } catch (e) {
+    console.warn('[opsAgent] 提前落盘 issueHistory 失败（将由末尾合并兜底）:', e && e.message)
   }
 }
 
 /** 构建 5 个 dsh 风格插件并挂载到 Harness */
-function buildOpsPlugins({ snapshot, issueHistory, onIssueCreated }) {
+function buildOpsPlugins({ snapshot, issueHistory, onIssueCreated, justHealedWatch = false }) {
   return [
     {
       name: 'inspect_health_snapshot',
-      description: '读取当前云端最新健康摘要、巡检心跳、最近指标、未办事故与判定审计摘要（只读）。',
+      description: '实时重读当前云端最新健康摘要、巡检心跳、最近指标、未办事故与判定审计摘要（只读）。',
       permission: 'read',
       maxCalls: 2,
       parameters: { type: 'object', properties: {}, additionalProperties: false },
-      async execute() {
-        return snapshot
+      async execute(_args, ctx) {
+        const rem = Number(ctx && ctx.remainingMs)
+        const timeoutMs = Number.isFinite(rem) ? Math.min(5000, Math.max(2000, rem - 1000)) : 5000
+        try {
+          const fresh = await withTimeout(readOpsSnapshot({ justHealedWatch }), timeoutMs, '快照刷新超时')
+          return fresh.snapshot
+        } catch {
+          return snapshot
+        }
       }
     },
     {
@@ -264,13 +562,15 @@ function buildOpsPlugins({ snapshot, issueHistory, onIssueCreated }) {
         required: ['uniqueId'],
         additionalProperties: false
       },
-      async execute({ uniqueId }) {
+      async execute({ uniqueId }, ctx) {
         const uid = String(uniqueId || '').trim()
         if (!isValidUniqueId(uid)) {
           return { ok: false, uniqueId: uid, error: '非法抖音号' }
         }
+        const rem = Number(ctx && ctx.remainingMs)
+        const timeoutMs = Number.isFinite(rem) ? Math.min(10000, Math.max(3000, rem - 1000)) : 10000
         try {
-          const info = await withTimeout(queryByUniqueId(uid), 10000, '探针查询超时')
+          const info = await withTimeout(queryByUniqueId(uid), timeoutMs, '探针查询超时')
           return {
             ok: true,
             uniqueId: uid,
@@ -282,7 +582,7 @@ function buildOpsPlugins({ snapshot, issueHistory, onIssueCreated }) {
           return {
             ok: false,
             uniqueId: uid,
-            error: String((e && e.message) || e).slice(0, 160)
+            error: toSingleLine((e && e.message) || e, 160)
           }
         }
       }
@@ -293,16 +593,18 @@ function buildOpsPlugins({ snapshot, issueHistory, onIssueCreated }) {
       permission: 'write',
       maxCalls: 1,
       parameters: { type: 'object', properties: {}, additionalProperties: false },
-      async execute() {
+      async execute(_args, ctx) {
+        const rem = Number(ctx && ctx.remainingMs)
+        const timeoutMs = Number.isFinite(rem) ? Math.min(18000, Math.max(4000, rem - 1000)) : 18000
         try {
           const r = await withTimeout(
             cloud.callFunction({ name: 'watchLive', data: {} }),
-            20 * 1000,
+            timeoutMs,
             'watchLive 补跑超时'
           )
           return { ok: true, result: r.result || null }
         } catch (e) {
-          return { ok: false, error: String((e && e.message) || e).slice(0, 160) }
+          return { ok: false, error: toSingleLine((e && e.message) || e, 160) }
         }
       }
     },
@@ -322,27 +624,7 @@ function buildOpsPlugins({ snapshot, issueHistory, onIssueCreated }) {
       },
       async execute({ type, note }) {
         const targetType = String(type || '').trim()
-        const doc = await readDocOrNull(db, STATE_COLLECTION, INCIDENTS_DOC)
-        const list = (doc && Array.isArray(doc.list)) ? doc.list : []
-        let resolvedCount = 0
-        const nextList = list.map((item) => {
-          if (item && item.type === targetType && item.level !== 'resolved') {
-            resolvedCount += 1
-            return {
-              ...item,
-              level: 'resolved',
-              resolvedAt: Date.now(),
-              resolvedBy: 'opsAgent',
-              resolutionNote: String(note || '探针复测已恢复').slice(0, 120)
-            }
-          }
-          return item
-        })
-        if (resolvedCount === 0) {
-          return { ok: false, error: `未找到未办的 ${targetType} 事故` }
-        }
-        await writeStateDoc(INCIDENTS_DOC, { list: nextList, updatedAt: Date.now() })
-        return { ok: true, resolvedCount, type: targetType }
+        return resolveIncidentWithCas(targetType, note)
       }
     },
     {
@@ -361,8 +643,8 @@ function buildOpsPlugins({ snapshot, issueHistory, onIssueCreated }) {
         required: ['title', 'body', 'fingerprint', 'severity'],
         additionalProperties: false
       },
-      async execute({ title, body, fingerprint, severity }) {
-        const fp = String(fingerprint || '').trim().slice(0, 80)
+      async execute({ title, body, fingerprint, severity }, ctx) {
+        const fp = normalizeFingerprint(fingerprint)
         const gate = canOpenGithubIssue({ severity, fingerprint: fp, issueHistory, now: Date.now() })
         if (!gate.allowed) {
           return { ok: false, skipped: true, reason: gate.reason, existingUrl: gate.existingUrl || '' }
@@ -372,10 +654,15 @@ function buildOpsPlugins({ snapshot, issueHistory, onIssueCreated }) {
         if (!token) {
           return { ok: false, skipped: true, reason: '未配置 OPS_AGENT_GITHUB_TOKEN' }
         }
+        if (!VALID_GITHUB_REPO.test(repo)) {
+          return { ok: false, skipped: true, reason: 'OPS_AGENT_GITHUB_REPO 格式非法' }
+        }
+        const rem = Number(ctx && ctx.remainingMs)
+        const timeoutMs = Number.isFinite(rem) ? Math.min(10000, Math.max(3000, rem - 1000)) : 10000
         const res = await httpsJsonPost(
           `https://api.github.com/repos/${repo}/issues`,
           {
-            title: `[OpsAgent] ${String(title || '线上巡检异常').slice(0, 120)}`,
+            title: `[OpsAgent] ${toSingleLine(title || '线上巡检异常', 120)}`,
             body: `${String(body || '').slice(0, 3500)}\n\n---\n_由 bome-live opsAgent 自动生成 · fingerprint: \`${fp}\`_`,
             labels: ['ops-agent', 'incident']
           },
@@ -383,12 +670,13 @@ function buildOpsPlugins({ snapshot, issueHistory, onIssueCreated }) {
             Authorization: `Bearer ${token}`,
             Accept: 'application/vnd.github+json'
           },
-          10000
+          timeoutMs
         )
         if (res.statusCode < 200 || res.statusCode >= 300 || !res.json || !res.json.html_url) {
           return { ok: false, error: `GitHub API HTTP ${res.statusCode}` }
         }
-        onIssueCreated(fp)
+        onIssueCreated(fp, res.json.html_url)
+        await persistIssueDedupEarly(fp, res.json.html_url)
         return { ok: true, url: res.json.html_url, number: res.json.number }
       }
     }
@@ -402,13 +690,21 @@ exports.main = async (event = {}) => {
     return { code: -1, message: auth.reason, data: null }
   }
 
-  const trigger = String((event && event.trigger) || auth.caller || 'manual').slice(0, 40)
+  const trigger = toSingleLine((event && event.trigger) || auth.caller || 'manual', 40)
   const force = !!(event && event.force === true)
+  const justHealedWatch = !!(event && event.justHealedWatch === true)
 
+  let lockToken = ''
   try {
-    const { now, prevAgentDoc, snapshot } = await readOpsSnapshot()
+    const { now, agentDocReadable, prevAgentDoc, snapshot } = await readOpsSnapshot({ justHealedWatch })
 
-    // ── Router 层：健康态 0 Token 跳过 + 冷却防抖 ──
+    // 坑 #18：meta__ops_agent 读失败时直接中止，绝不用空档案覆盖历史记录与 24h Issue 去重表
+    if (!agentDocReadable) {
+      console.error('[opsAgent] meta__ops_agent 读取失败，本轮中止以防覆盖历史档案')
+      return { code: -1, message: 'ops-agent-doc-read-failed', data: null }
+    }
+
+    // ── Router 层：健康态 0 Token 跳过 + 冷却防抖（严重升级可穿透） ──
     const routed = routeEvent({ snapshot, prevDoc: prevAgentDoc, now, force })
     if (routed.route === 'skip') {
       return {
@@ -418,33 +714,39 @@ exports.main = async (event = {}) => {
       }
     }
 
-    // ── Harness 层：注册插件 + 集中策略钩子 ──
+    // ── 并发互斥锁：防 guardian / watchLive / 管理员并发双跑与双提 Issue ──
+    const lock = await acquireAgentLock(now)
+    if (!lock.ok) {
+      return {
+        code: 0,
+        message: `ops-agent-skip:${lock.reason}`,
+        data: { skipped: true, reason: lock.reason, health: snapshot.health }
+      }
+    }
+    lockToken = lock.token
+
+    // ── Harness 层：注册插件 + 集中代码级策略钩子 ──
     let createdIssueFingerprint = ''
-    const issueHistory = (prevAgentDoc && prevAgentDoc.issueHistory) || {}
+    const issueHistory = { ...((prevAgentDoc && prevAgentDoc.issueHistory) || {}) }
     const harness = createOpsHarness({
       plugins: buildOpsPlugins({
         snapshot,
         issueHistory,
-        onIssueCreated: (fp) => { createdIssueFingerprint = fp }
+        justHealedWatch,
+        onIssueCreated: (fp, url) => {
+          createdIssueFingerprint = fp
+          if (fp && url) issueHistory[fp] = { at: Date.now(), url }
+        }
       }),
       hooks: {
-        beforeTool(call) {
-          // 统一写策略门禁：只允许自动消警 stream-fail:*，防止误消核心系统事故
-          if (call.name === 'resolve_transient_incident') {
-            const targetType = String((call.args && call.args.type) || '').trim()
-            if (!targetType.startsWith('stream-fail:')) {
-              return { allow: false, reason: '仅允许自动消警 stream-fail:* 类瞬时事故' }
-            }
-          }
-          return { allow: true }
-        },
+        beforeTool: createBeforeToolPolicy({ snapshot, justHealedWatch }),
         afterTool(call, result) {
           console.log(`[opsAgent] tool=${call.name}(${call.permission}) ok=${!(result && result.ok === false)}`)
         }
       }
     })
 
-    // ── Worker 层：执行 ReAct 推理（或确定性兜底）──
+    // ── Worker 层：执行有界 ReAct 推理（或确定性兜底）──
     const llmCall = buildLlmCaller()
     const loopResult = await runAgentLoop({
       llmCall,
@@ -457,11 +759,20 @@ exports.main = async (event = {}) => {
       at: Date.now(),
       trigger,
       ...loopResult,
+      llmError: redactSecrets(loopResult.llmError || ''),
       issueFingerprint: createdIssueFingerprint
     }
 
-    const mergedDoc = mergeAgentHistory(prevAgentDoc, report)
-    await writeStateDoc(OPS_AGENT_DOC, mergedDoc)
+    // 合并最新持久化文档（兼容并发期间其他字段）并原子释放锁；issueHistory 用 db.command.set 整对象替换确保裁剪生效
+    const latestPrev = await readDocOrNull(db, STATE_COLLECTION, OPS_AGENT_DOC).catch(() => prevAgentDoc)
+    const mergedDoc = mergeAgentHistory(latestPrev || prevAgentDoc, report)
+    await writeStateDoc(
+      OPS_AGENT_DOC,
+      { ...mergedDoc, inFlightUntil: 0, inFlightToken: '' },
+      { replaceFields: ['issueHistory'] }
+    )
+    lockToken = ''
+
     await sendWebhookIfConfigured(report)
 
     return {
@@ -471,6 +782,19 @@ exports.main = async (event = {}) => {
     }
   } catch (err) {
     console.error('[opsAgent] 运行异常:', err)
-    return { code: -1, message: String((err && err.message) || err).slice(0, 200), data: null }
+    return { code: -1, message: redactSecrets((err && err.message) || err), data: null }
+  } finally {
+    if (lockToken) await releaseAgentLock(lockToken)
   }
+}
+
+exports._internals = {
+  redactSecrets,
+  isPrivateHost,
+  httpsJsonPost,
+  writeStateDoc,
+  acquireAgentLock,
+  releaseAgentLock,
+  resolveIncidentWithCas,
+  createBeforeToolPolicy
 }

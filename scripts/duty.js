@@ -19,8 +19,37 @@ const { execSync } = require('child_process');
 
 const ROOT = path.join(__dirname, '..');
 const IS_AUTO = process.argv.includes('--auto');
+
+/** 显式按北京时间（UTC+8）格式化日期 YYYY-MM-DD（坑 #7：不依赖宿主机时区与 UTC 截断） */
+function formatBeijingDay(date = new Date()) {
+  const shifted = new Date(date.getTime() + 8 * 3600 * 1000);
+  const y = shifted.getUTCFullYear();
+  const m = String(shifted.getUTCMonth() + 1).padStart(2, '0');
+  const d = String(shifted.getUTCDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+/** 显式按北京时间（UTC+8）格式化时间戳 YYYY/MM/DD HH:mm:ss */
+function formatBeijingTime(ms) {
+  const n = Number(ms);
+  if (!Number.isFinite(n) || n <= 0) return '未知时间';
+  const shifted = new Date(n + 8 * 3600 * 1000);
+  const y = shifted.getUTCFullYear();
+  const mo = String(shifted.getUTCMonth() + 1).padStart(2, '0');
+  const d = String(shifted.getUTCDate()).padStart(2, '0');
+  const hh = String(shifted.getUTCHours()).padStart(2, '0');
+  const mm = String(shifted.getUTCMinutes()).padStart(2, '0');
+  const ss = String(shifted.getUTCSeconds()).padStart(2, '0');
+  return `${y}/${mo}/${d} ${hh}:${mm}:${ss}`;
+}
+
+/** 压缩换行为单行文本，防止不可信遥测/LLM 摘要注入 `## 今日处置` 破坏日志结构 */
+function toOneLine(val, maxLen = 300) {
+  return String(val == null ? '' : val).replace(/[\r\n\t]+/g, ' ').replace(/\s{2,}/g, ' ').trim().slice(0, maxLen);
+}
+
 const now = new Date();
-const day = now.toISOString().slice(0, 10);
+const day = formatBeijingDay(now);
 
 function sh(cmd, opts = {}) {
   try {
@@ -104,7 +133,7 @@ async function readCloudViaCdp() {
     if (!targets) return { available: false, reason: 'IDE CDP(9223) 未响应（IDE 未运行）' };
     const hasCloud = targets.some((t) => /cloudconsolev1/.test(t.url || ''));
     if (!hasCloud) return { available: false, reason: '云控制台 webview 未开' };
-    const expr = `(async()=>{ const db=window.cloudApi; const read=async c=>{ try{ const r=await db.tcbQueryRecords({envId:'bome-livedongyailongwang-d91c6e8',tableName:'watchState',mgoQuery:JSON.stringify({_id:c}),mgoLimit:5}); return (r&&r.data&&r.data[0])?JSON.parse(r.data[0]):null; }catch(e){ return null; } }; return {guardian:await read('meta__guardian'), incidents:await read('meta__incidents'), pacing:await read('meta__pacing'), metrics:await read('meta__metrics'), orphans:await read('meta__orphans'), watchdog:await read('meta__watchdog')}; })()`;
+    const expr = `(async()=>{ const db=window.cloudApi; const read=async c=>{ try{ const r=await db.tcbQueryRecords({envId:'bome-livedongyailongwang-d91c6e8',tableName:'watchState',mgoQuery:JSON.stringify({_id:c}),mgoLimit:5}); return (r&&r.data&&r.data[0])?JSON.parse(r.data[0]):null; }catch(e){ return null; } }; return {guardian:await read('meta__guardian'), incidents:await read('meta__incidents'), pacing:await read('meta__pacing'), metrics:await read('meta__metrics'), orphans:await read('meta__orphans'), watchdog:await read('meta__watchdog'), audit:await read('meta__audit'), ops_agent:await read('meta__ops_agent')}; })()`;
     const b64 = Buffer.from(expr).toString('base64');
     const out = sh(`node "${evalHelper}" cloudconsolev1 ${b64}`, { timeout: 60000 });
     const parsed = JSON.parse(String(out.out).trim().slice(String(out.out).indexOf('{')));
@@ -128,12 +157,12 @@ function fmtCloudSection(cloud) {
   const lines = [];
   const g = d.guardian || {};
   if (g.at) {
-    lines.push(`- guardian 最近自检：${new Date(g.at).toLocaleString('zh-CN')}，事故 ${g.incidentCount ?? 0} 条`);
+    lines.push(`- guardian 最近自检：${formatBeijingTime(g.at)}，事故 ${g.incidentCount ?? 0} 条`);
   }
   const wd = d.watchdog || {};
   if (wd.lastHealAt) {
-    const healState = wd.lastHealOk === true ? '✅ 成功' : (wd.lastHealOk === false ? `❌ 失败（${wd.lastHealError || '未知原因'}）` : '⏳ 进行中')
-    lines.push(`- 守护者补跑：${healState} @ ${new Date(Number(wd.lastHealAt)).toLocaleString('zh-CN')}（触发原因 ${wd.lastHealReason || '?'}）`)
+    const healState = wd.lastHealOk === true ? '✅ 成功' : (wd.lastHealOk === false ? `❌ 失败（${toOneLine(wd.lastHealError || '未知原因', 120)}）` : '⏳ 进行中')
+    lines.push(`- 守护者补跑：${healState} @ ${formatBeijingTime(wd.lastHealAt)}（触发原因 ${toOneLine(wd.lastHealReason || '?', 60)}）`)
   }
   const incAll = Array.isArray(d.incidents && d.incidents.list) ? d.incidents.list : [];
   // level==='resolved' 是已办记录（人工认领/修复后标注），不算待处理，别每天重播
@@ -141,7 +170,7 @@ function fmtCloudSection(cloud) {
   if (inc.length) {
     lines.push(`- 待处理事故（最近 ${inc.slice(0, 5).length} 条 / 共 ${inc.length} 条）：`);
     for (const x of inc.slice(0, 5)) {
-      lines.push(`  - [${x.type}] ${x.detail}`);
+      lines.push(`  - [${toOneLine(x.type, 80)}] ${toOneLine(x.detail, 220)}`);
     }
   } else {
     lines.push('- 待处理事故：无（meta__incidents 空或未产生）');
@@ -151,7 +180,7 @@ function fmtCloudSection(cloud) {
   if (quotaInc.length) {
     const last = quotaInc[0];
     lines.push(
-      `- ⚠️ 额度记账失败 ${quotaInc.length} 条（最近 ${new Date(Number(last.at) || 0).toLocaleString('zh-CN')}）：${last.detail || ''}`
+      `- ⚠️ 额度记账失败 ${quotaInc.length} 条（最近 ${formatBeijingTime(last.at)}）：${toOneLine(last.detail || '', 220)}`
     );
   }
   const p = d.pacing || {};
@@ -168,8 +197,8 @@ function fmtCloudSection(cloud) {
   if (auditList.length > 0) {
     const a0 = auditList[0];
     lines.push(
-      `- 最近判定审计：${a0.reason || '?'} / ${a0.uniqueId || '?'} @ ${new Date(Number(a0.at) || 0).toLocaleString('zh-CN')}` +
-      `（notify=${a0.notify}，result=${a0.result || '?'}）`
+      `- 最近判定审计：${toOneLine(a0.reason || '?', 60)} / ${toOneLine(a0.uniqueId || '?', 60)} @ ${formatBeijingTime(a0.at)}` +
+      `（notify=${a0.notify}，result=${toOneLine(a0.result || '?', 40)}）`
     );
   }
   const o = d.orphans || {};
@@ -177,11 +206,14 @@ function fmtCloudSection(cloud) {
     lines.push(`- ⚠️ 无主关注 ${o.count} 条：${(o.uniqueIds || []).join(', ')}`);
   }
   const oa = d.ops_agent && d.ops_agent.latest;
-  if (oa && oa.at) {
-    const issuePart = oa.issueUrl ? ` · Issue: ${oa.issueUrl}` : '';
-    const actPart = Array.isArray(oa.actionsTaken) && oa.actionsTaken.length ? ` · 动作：${oa.actionsTaken.join('；')}` : '';
+  if (oa && Number.isFinite(Number(oa.at)) && Number(oa.at) > 0) {
+    const issuePart = oa.issueUrl ? ` · Issue: ${toOneLine(oa.issueUrl, 200)}` : '';
+    const actPart = Array.isArray(oa.actionsTaken) && oa.actionsTaken.length
+      ? ` · 动作：${oa.actionsTaken.map((s) => toOneLine(s, 100)).filter(Boolean).join('；')}`
+      : '';
+    const errPart = oa.llmError ? ` · LLM 降级原因：${toOneLine(oa.llmError, 140)}` : '';
     lines.push(
-      `- 运维 Agent（${oa.mode || '?'} / ${oa.severity || '?'} @ ${new Date(Number(oa.at)).toLocaleString('zh-CN')}）：${oa.summary || ''}${actPart}${issuePart}`
+      `- 运维 Agent（${toOneLine(oa.mode || '?', 30)} / ${toOneLine(oa.severity || '?', 20)} @ ${formatBeijingTime(oa.at)}）：${toOneLine(oa.summary || '', 300)}${actPart}${issuePart}${errPart}`
     );
   }
   return lines.join('\n');
@@ -196,7 +228,7 @@ function keepManualSections(prev) {
 }
 
 async function main() {
-  const report = [`# 运维日志 ${day}`, '', `_生成于 ${now.toLocaleString('zh-CN')}（duty.js ${IS_AUTO ? '--auto' : '手动'}）_`, ''];
+  const report = [`# 运维日志 ${day}`, '', `_生成于 ${formatBeijingTime(now.getTime())}（duty.js ${IS_AUTO ? '--auto' : '手动'}）_`, ''];
 
   // 1) 本地体检
   const doctor = sh('node scripts/doctor.js');
@@ -236,4 +268,14 @@ async function main() {
   process.exit(doctor.ok && tests.ok ? 0 : 1);
 }
 
-main();
+if (require.main === module) {
+  main();
+}
+
+module.exports = {
+  formatBeijingDay,
+  formatBeijingTime,
+  toOneLine,
+  fmtCloudSection,
+  keepManualSections
+};

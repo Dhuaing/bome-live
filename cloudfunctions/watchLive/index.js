@@ -304,9 +304,10 @@ async function watchGuardian(now) {
   let ok = false
   let error = ''
   try {
-    // 补跑也要有硬上限：guardian 若卡住，不能把本轮巡检的 60s 预算一起吃光
+    // 补跑也要有硬上限：guardian 若卡住，不能把本轮巡检的 60s 预算一起吃光；
+    // 传 skipOpsAgent:true 避免 guardian 同步等待 LLM 拖超时（会导致误标 lastHealOk=false）。
     const r = await withTimeout(
-      cloud.callFunction({ name: 'guardian', data: {} }),
+      cloud.callFunction({ name: 'guardian', data: { skipOpsAgent: true } }),
       20 * 1000,
       'guardian 补跑超时（>20s）'
     )

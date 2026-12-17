@@ -289,7 +289,23 @@ function checkMetrics({ at, metrics, readable, summary }) {
   }
 }
 
-async function runGuardianCheck() {
+/** 管理员/服务端门禁（仅限定时触发器、watchLive 看守调用或 ADMIN_OPENIDS 管理员执行自检） */
+function isAuthorizedGuardianCaller() {
+  const { OPENID } = cloud.getWXContext()
+  if (!OPENID) return { ok: true }
+  const raw = (process.env.ADMIN_OPENIDS || '').trim()
+  if (!raw) return { ok: false, reason: '无权限执行 guardian 自检' }
+  const admins = raw.split(',').map((s) => s.trim()).filter(Boolean)
+  if (!admins.includes(OPENID)) return { ok: false, reason: '无权限执行 guardian 自检' }
+  return { ok: true }
+}
+
+async function runGuardianCheck(event = {}) {
+  const auth = isAuthorizedGuardianCaller()
+  if (!auth.ok) {
+    console.warn('[guardian] 拒绝未授权自检调用')
+    return { code: -1, message: auth.reason, data: null }
+  }
   const at = Date.now()
   const summary = { at, checked: [], incidents: [], healed: null, readErrors: [] }
 
@@ -343,23 +359,37 @@ async function runGuardianCheck() {
     }
   }
 
-  // 事件驱动唤醒运维 Agent：仅在本轮产生新事故或档案仍有未办事故时触发（健康态零调用）
-  try {
-    let hasOpen = summary.incidents.length > 0
-    if (!hasOpen) {
-      const incDoc = await readStateDoc(INCIDENTS_DOC)
-      const list = (incDoc && Array.isArray(incDoc.list)) ? incDoc.list : []
-      hasOpen = list.some((x) => x && x.level !== 'resolved')
+  // 事件驱动唤醒运维 Agent：仅在本轮产生新事故或档案仍有未办事故时触发（健康态零调用）。
+  // 由 watchLive.watchGuardian 补跑时传 skipOpsAgent:true，避免嵌套等待冲破 watchLive 的 20s 预算。
+  if (!(event && event.skipOpsAgent === true)) {
+    try {
+      const elapsed = Date.now() - at
+      const remainingBudget = 50 * 1000 - elapsed
+      if (remainingBudget >= 8000) {
+        let hasOpen = summary.incidents.length > 0
+        if (!hasOpen) {
+          const incDoc = await readStateDoc(INCIDENTS_DOC)
+          const list = (incDoc && Array.isArray(incDoc.list)) ? incDoc.list : []
+          hasOpen = list.some((x) => x && x.level !== 'resolved')
+        }
+        if (hasOpen) {
+          const opsTimeout = Math.min(25 * 1000, remainingBudget)
+          await withTimeout(
+            cloud.callFunction({
+              name: 'opsAgent',
+              data: {
+                trigger: 'guardian',
+                justHealedWatch: !!(summary.healed && summary.healed.ok === true)
+              }
+            }),
+            opsTimeout,
+            `opsAgent 调用超时（>${Math.round(opsTimeout / 1000)}s）`
+          )
+        }
+      }
+    } catch (e) {
+      console.warn('[guardian] 触发 opsAgent 失败（不影响自检主流程）:', e.message)
     }
-    if (hasOpen) {
-      await withTimeout(
-        cloud.callFunction({ name: 'opsAgent', data: { trigger: 'guardian' } }),
-        15 * 1000,
-        'opsAgent 调用超时（>15s）'
-      )
-    }
-  } catch (e) {
-    console.warn('[guardian] 触发 opsAgent 失败（不影响自检主流程）:', e.message)
   }
 
   return {
@@ -372,7 +402,7 @@ async function runGuardianCheck() {
 exports.main = async (event = {}) => {
   // 前端崩溃上报走独立入口（不参与自检流程）
   if (event && event.action === 'clientError') return recordClientError(event)
-  return runGuardianCheck()
+  return runGuardianCheck(event)
 }
 
 /** 四舍五入，undefined 安全 */

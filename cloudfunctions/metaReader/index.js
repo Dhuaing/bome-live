@@ -87,15 +87,20 @@ exports.main = async (event = {}) => {
   const db = cloud.database()
   const out = {}
   const errors = []
-  for (const id of META_IDS) {
-    try {
-      out[id.replace('meta__', '')] = presentDoc(id, await readDocOrNull(db, 'watchState', id))
-    } catch (e) {
+  const settled = await Promise.allSettled(
+    META_IDS.map((id) => readDocOrNull(db, 'watchState', id))
+  )
+  META_IDS.forEach((id, idx) => {
+    const key = id.replace('meta__', '')
+    const r = settled[idx]
+    if (r.status === 'fulfilled') {
+      out[key] = presentDoc(id, r.value)
+    } else {
       // 不存在落 null；真·读失败单独记下来，不伪装成「无数据」
-      out[id.replace('meta__', '')] = null
-      errors.push(id.replace('meta__', ''))
+      out[key] = null
+      errors.push(key)
     }
-  }
+  })
   // 至少一份真读上（非 null）才算成功，否则如实报 not-found / read-failed
   const gotAny = Object.values(out).some((v) => v && typeof v === 'object')
   if (!gotAny && errors.length) {
