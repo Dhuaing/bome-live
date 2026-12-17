@@ -605,9 +605,10 @@ async function handleStreamSuccess(uniqueId, subscribers, info, config, roundSta
   return pushed
 }
 
-exports.main = async () => {
+exports.main = async (event = {}) => {
   const config = loadWatchConfig()
   const roundStartedAt = Date.now()
+  const singlePass = !!(event && event.singlePass === true)
   try {
     // 集合兜底：follows / watchState 不存在则自建（首次部署后的第一轮会跑这里）
     await ensureCollection(db, FOLLOW_COLLECTION)
@@ -625,7 +626,7 @@ exports.main = async () => {
 
     // 无论本轮怎么退出（正常/异常）都释放锁；实例被硬杀时由 LOCK_MS 过期兜底
     try {
-      return await runRound(config, roundStartedAt)
+      return await runRound(config, roundStartedAt, { singlePass })
     } finally {
       await releaseRoundLock(lock.token)
     }
@@ -815,7 +816,7 @@ async function finishRound({ config, roundStartedAt, followsCount, byStreamer, o
 }
 
 /** 一轮巡检主体（持锁成功后才会进来）：看守 → 节奏门 → 巡检 → 自我调优 */
-async function runRound(config, roundStartedAt) {
+async function runRound(config, roundStartedAt, opts = {}) {
   const deadline = roundStartedAt + ROUND_BUDGET_MS
 
   // ── 1) 看守 guardian：放在节奏门之前 ──
@@ -866,9 +867,9 @@ async function runRound(config, roundStartedAt) {
   let passesRun = 1
   const stats = await inspectStreamers(byStreamer, config, roundStartedAt, deadline, auditEntries, incidentEntries)
 
-  // 仅当第 1 扫全成功且剩余预算充裕时，等待到 passIntervalSec（~28s）后补做第 2 扫，
+  // 仅当未传 singlePass、第 1 扫全成功且剩余预算充裕时，等待到 passIntervalSec（~28s）后补做第 2 扫，
   // 把开播通知平均延迟从分钟级压到 ~15 秒（上限 30 秒），且不增加云函数调用次数。
-  if (passPlan.passes > 1 && stats.failedStreams === 0 && stats.skippedStreamers === 0) {
+  if (!opts.singlePass && passPlan.passes > 1 && stats.failedStreams === 0 && stats.skippedStreamers === 0) {
     const waitMs = roundStartedAt + passPlan.intervalMs - Date.now()
     if (waitMs > 0 && Date.now() + waitMs + 10000 < deadline) {
       await new Promise((resolve) => setTimeout(resolve, waitMs))

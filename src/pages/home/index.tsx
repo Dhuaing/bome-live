@@ -1,12 +1,12 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { View, Text, Image, Input } from '@tarojs/components';
-import Taro, { useDidHide, useDidShow, usePullDownRefresh, useShareAppMessage, useShareTimeline } from '@tarojs/taro';
+import Taro, { useDidShow, usePullDownRefresh, useShareAppMessage, useShareTimeline } from '@tarojs/taro';
 import classnames from 'classnames';
 import type { Streamer } from '@/types/streamer';
 import { formatCount, formatLastLive } from '@/utils/time';
 import { getNavBarMetrics } from '@/utils/navBar';
 import { resolveRoomUrl } from '@/utils/followRecord';
-import { parseDouyinInput, detectClipboardDouyin, type ParsedDouyinInput } from '@/utils/douyinShare';
+import { parseDouyinInput } from '@/utils/douyinShare';
 import { describeQuota, isLowQuota, quotaProgress } from '@/utils/quota';
 import { SUBS_TEMPLATE_ID } from '@/constants/notify';
 import { useStreamerStore } from '@/store/streamer';
@@ -42,30 +42,18 @@ const HomePage: React.FC = () => {
   const [adding, setAdding] = useState(false);
   const [notifyBusy, setNotifyBusy] = useState(false);
   const [failedImgs, setFailedImgs] = useState<Record<string, boolean>>({});
-  const [clipHint, setClipHint] = useState<Exclude<ParsedDouyinInput, { kind: 'invalid' }> | null>(null);
   const [topupPrompt, setTopupPrompt] = useState<'notify' | 'low' | null>(null);
   const aliveRef = useRef(true);
   const quotaSeq = useRef(0);
   const healthSeq = useRef(0);
   const addingRef = useRef(false);
   const notifyBusyRef = useRef(false);
-  const dismissedClipRef = useRef('');
   const notifyPromptShownRef = useRef(false);
-  const sheetOpenRef = useRef(false);
-  const clipTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-
-  const clearClipTimer = () => {
-    if (clipTimerRef.current !== null) {
-      clearTimeout(clipTimerRef.current);
-      clipTimerRef.current = null;
-    }
-  };
 
   useEffect(() => {
     aliveRef.current = true;
     return () => {
       aliveRef.current = false;
-      clearClipTimer();
     };
   }, []);
 
@@ -143,10 +131,6 @@ const HomePage: React.FC = () => {
     }
   });
 
-  useDidHide(() => {
-    clearClipTimer();
-  });
-
   useShareAppMessage(() => ({
     title: living[0] ? `${living[0].name} 正在直播 · 开播喊我` : SHARE_DEFAULT,
     path: '/pages/home/index'
@@ -166,7 +150,7 @@ const HomePage: React.FC = () => {
           Taro.showToast({ title: '直播间链接已复制', icon: 'success' });
           if (lowQuota) setTopupPrompt('low');
         }
-      });
+      }).catch(() => {});
       return;
     }
     Taro.showToast({ title: '暂未获取到直播间地址', icon: 'none' });
@@ -213,53 +197,16 @@ const HomePage: React.FC = () => {
   };
 
   const closeSheet = () => {
-    sheetOpenRef.current = false;
-    clearClipTimer();
     setSheetOpen(false);
   };
 
   const openSheet = () => {
-    sheetOpenRef.current = true;
     setSheetOpen(true);
-    clearClipTimer();
-    clipTimerRef.current = setTimeout(() => {
-      clipTimerRef.current = null;
-      if (!aliveRef.current || !sheetOpenRef.current) return;
-      Taro.getClipboardData({
-        success: (res) => {
-          if (!aliveRef.current || !sheetOpenRef.current) return;
-          const raw = String(res?.data || '').trim();
-          if (!raw || raw === dismissedClipRef.current) {
-            setClipHint(null);
-            return;
-          }
-          const detected = detectClipboardDouyin(raw);
-          if (detected.kind === 'invalid') {
-            setClipHint(null);
-            return;
-          }
-          if (detected.kind === 'uniqueId' && isFollowed(detected.uniqueId)) {
-            setClipHint(null);
-            return;
-          }
-          setClipHint(detected);
-        },
-        fail: () => {
-          if (aliveRef.current) setClipHint(null);
-        }
-      });
-    }, 120);
   };
 
-  const dismissClip = (rawText: string) => {
-    dismissedClipRef.current = rawText;
-    setClipHint(null);
-  };
-
-  const handleAdd = async (overrideText?: string) => {
+  const handleAdd = async () => {
     if (addingRef.current || adding) return;
-    const raw = typeof overrideText === 'string' ? overrideText : input;
-    const parsed = parseDouyinInput(raw);
+    const parsed = parseDouyinInput(input);
     if (parsed.kind === 'invalid') {
       Taro.showToast({ title: '请输入抖音号或粘贴抖音分享链接', icon: 'none' });
       return;
@@ -289,17 +236,11 @@ const HomePage: React.FC = () => {
       });
       if (outcome === 'failed') return;
       if (outcome === 'already') {
-        if (aliveRef.current) {
-          dismissedClipRef.current = parsed.rawText;
-          setClipHint(null);
-        }
         Taro.showToast({ title: '已经关注过了', icon: 'none' });
         return;
       }
       setStatus(resolvedId, info);
       if (aliveRef.current) {
-        dismissedClipRef.current = parsed.rawText;
-        setClipHint(null);
         setInput('');
         closeSheet();
       }
@@ -535,6 +476,7 @@ const HomePage: React.FC = () => {
                 className={styles.sheetInput}
                 placeholder="输入抖音号或粘贴抖音分享链接"
                 value={input}
+                maxlength={1000}
                 onInput={(e) => setInput(e.detail.value)}
                 confirmType="done"
                 adjustPosition
@@ -549,28 +491,6 @@ const HomePage: React.FC = () => {
                 <Text>{adding ? '解析中' : '添加'}</Text>
               </View>
             </View>
-
-            {clipHint && (
-              <View className={styles.clipPill}>
-                <View
-                  className={styles.clipMain}
-                  hoverClass={styles.pressed}
-                  hoverStayTime={80}
-                  onClick={adding ? undefined : () => handleAdd(clipHint.rawText)}
-                >
-                  <Text className={styles.clipText}>剪贴板：{clipHint.label}</Text>
-                  <Text className={styles.clipAction}>{adding ? '解析中…' : '一键添加'}</Text>
-                </View>
-                <View
-                  className={styles.clipClose}
-                  hoverClass={styles.pressed}
-                  hoverStayTime={80}
-                  onClick={() => dismissClip(clipHint.rawText)}
-                >
-                  <Icon name="x" size={20} color="#9BA1AE" strokeWidth={2.5} />
-                </View>
-              </View>
-            )}
 
             {canNotify && (
               <View className={styles.sheetQuotaBox}>

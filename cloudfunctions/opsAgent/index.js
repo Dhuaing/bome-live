@@ -34,6 +34,7 @@ const {
   toSingleLine,
   normalizeFingerprint,
   isSevereEnoughForIssue,
+  sanitizeSnapshotForPrompt,
   routeEvent,
   canOpenGithubIssue,
   createOpsHarness,
@@ -68,8 +69,9 @@ function isPrivateHost(hostname) {
   }
   if (ipVer === 6) {
     if (host === '::1' || host === '::') return true
-    if (host.startsWith('fc') || host.startsWith('fd') || host.startsWith('fe80')) return true
-    if (host.startsWith('::ffff:')) return isPrivateHost(host.slice(7))
+    if (host.startsWith('fc') || host.startsWith('fd') || /^fe[89ab]/.test(host)) return true
+    // Node URL 会把 ::ffff:127.0.0.1 归一成十六进制 ::ffff:7f00:1，直接拦截全部 IPv4-mapped IPv6
+    if (host.startsWith('::ffff:')) return true
     return false
   }
   return false
@@ -255,9 +257,9 @@ async function acquireAgentLock(now, { database = db } = {}) {
         continue
       }
     }
-    const cond = prev.inFlightUntil === undefined || prev.inFlightUntil === null
+    const cond = prev.inFlightUntil === undefined
       ? { inFlightUntil: _.exists(false) }
-      : { inFlightUntil: Number(prev.inFlightUntil) || 0 }
+      : { inFlightUntil: prev.inFlightUntil }
     const r = await coll
       .where({ _id: OPS_AGENT_DOC, ...cond })
       .update({ data: { inFlightUntil, inFlightToken: token } })
@@ -308,7 +310,7 @@ async function resolveIncidentWithCas(targetType, note, { database = db, nowFn =
       return { ok: false, error: `未找到未办的 ${targetType} 事故` }
     }
     const prevUpdatedAt = doc && doc.updatedAt
-    const cond = prevUpdatedAt === undefined || prevUpdatedAt === null
+    const cond = prevUpdatedAt === undefined
       ? { updatedAt: _.exists(false) }
       : { updatedAt: prevUpdatedAt }
     const nextUpdatedAt = prevUpdatedAt === now ? now + 1 : now
@@ -459,12 +461,15 @@ async function sendWebhookIfConfigured(report) {
   }
   const text = lines.join('\n')
   try {
-    await httpsJsonPost(
-      url,
-      { msgtype: 'text', text: { content: text }, content: { text } },
-      {},
-      5000
-    )
+    const host = new URL(url).hostname.toLowerCase()
+    const isFeishu = host === 'open.feishu.cn' || host === 'open.larksuite.com'
+    const payload = isFeishu
+      ? { msg_type: 'text', content: { text } }
+      : { msgtype: 'text', text: { content: text } }
+    const res = await httpsJsonPost(url, payload, {}, 5000)
+    if (res.statusCode < 200 || res.statusCode >= 300) {
+      console.warn(`[opsAgent] Webhook 返回非 2xx（HTTP ${res.statusCode}）`)
+    }
   } catch (e) {
     console.warn('[opsAgent] Webhook 通知失败（忽略）:', redactSecrets(e && e.message))
   }
@@ -474,8 +479,39 @@ async function sendWebhookIfConfigured(report) {
  * 统一代码级写/外部策略门禁（不依赖提示词自觉，防提示词注入越权调用工具）。
  */
 function createBeforeToolPolicy({ snapshot, justHealedWatch }) {
+  // 仅允许探测当前快照中处于待办 stream-fail:* 状态的主播（或 fail-streak 时近期审计涉及的主播），
+  // 防止提示词注入借 probe_douyin_streamer 探测任意不存在的账号并伪造失败探针解锁开 Issue。
+  const allowedProbeIds = new Set()
+  const openList = Array.isArray(snapshot && snapshot.openIncidents) ? snapshot.openIncidents : []
+  let hasFailStreak = false
+  for (const inc of openList) {
+    const t = String((inc && inc.type) || '')
+    if (t === 'fail-streak') hasFailStreak = true
+    if (VALID_STREAM_FAIL_TYPE.test(t)) {
+      allowedProbeIds.add(t.slice('stream-fail:'.length))
+    }
+  }
+  if (hasFailStreak && Array.isArray(snapshot && snapshot.recentAudit)) {
+    for (const a of snapshot.recentAudit) {
+      const uid = String((a && a.uniqueId) || '').trim()
+      if (uid && isValidUniqueId(uid) && uid !== '.' && uid !== '..') {
+        allowedProbeIds.add(uid)
+      }
+    }
+  }
+
   return function beforeTool(call, ctx) {
     const trace = ctx && typeof ctx.getTrace === 'function' ? ctx.getTrace() : { probes: [], toolCalls: [] }
+
+    if (call.name === 'probe_douyin_streamer') {
+      const uid = String((call.args && call.args.uniqueId) || '').trim()
+      if (!isValidUniqueId(uid) || uid === '.' || uid === '..') {
+        return { allow: false, reason: '非法抖音号，拒绝探测' }
+      }
+      if (!allowedProbeIds.has(uid)) {
+        return { allow: false, reason: `仅允许探测当前待办异常涉及的主播（${uid} 不在白名单内）` }
+      }
+    }
 
     if (call.name === 'heal_watch_live') {
       if (!snapshot || snapshot.pacingReadable === false) {
@@ -543,9 +579,9 @@ function buildOpsPlugins({ snapshot, issueHistory, onIssueCreated, justHealedWat
         const timeoutMs = Number.isFinite(rem) ? Math.min(5000, Math.max(2000, rem - 1000)) : 5000
         try {
           const fresh = await withTimeout(readOpsSnapshot({ justHealedWatch }), timeoutMs, '快照刷新超时')
-          return fresh.snapshot
+          return sanitizeSnapshotForPrompt(fresh.snapshot)
         } catch {
-          return snapshot
+          return sanitizeSnapshotForPrompt(snapshot)
         }
       }
     },
@@ -597,8 +633,9 @@ function buildOpsPlugins({ snapshot, issueHistory, onIssueCreated, justHealedWat
         const rem = Number(ctx && ctx.remainingMs)
         const timeoutMs = Number.isFinite(rem) ? Math.min(18000, Math.max(4000, rem - 1000)) : 18000
         try {
+          // 传 singlePass:true 避免 watchLive 为第 2 扫等待 28s 导致此处 18s 误超时
           const r = await withTimeout(
-            cloud.callFunction({ name: 'watchLive', data: {} }),
+            cloud.callFunction({ name: 'watchLive', data: { singlePass: true } }),
             timeoutMs,
             'watchLive 补跑超时'
           )
@@ -714,8 +751,8 @@ exports.main = async (event = {}) => {
       }
     }
 
-    // ── 并发互斥锁：防 guardian / watchLive / 管理员并发双跑与双提 Issue ──
-    const lock = await acquireAgentLock(now)
+    // ── 并发互斥锁 + 双重检查（防 TOCTOU 竞态绕过冷却/去重） ──
+    const lock = await acquireAgentLock(Date.now())
     if (!lock.ok) {
       return {
         code: 0,
@@ -725,9 +762,21 @@ exports.main = async (event = {}) => {
     }
     lockToken = lock.token
 
+    const lockedNow = Date.now()
+    const lockedPrevDoc = await readDocOrNull(db, STATE_COLLECTION, OPS_AGENT_DOC)
+    const rechecked = routeEvent({ snapshot, prevDoc: lockedPrevDoc, now: lockedNow, force })
+    if (rechecked.route === 'skip') {
+      return {
+        code: 0,
+        message: `ops-agent-skip:${rechecked.reason}`,
+        data: { skipped: true, reason: rechecked.reason, health: snapshot.health }
+      }
+    }
+
     // ── Harness 层：注册插件 + 集中代码级策略钩子 ──
     let createdIssueFingerprint = ''
-    const issueHistory = { ...((prevAgentDoc && prevAgentDoc.issueHistory) || {}) }
+    const basePrevDoc = lockedPrevDoc || prevAgentDoc
+    const issueHistory = { ...((basePrevDoc && basePrevDoc.issueHistory) || {}) }
     const harness = createOpsHarness({
       plugins: buildOpsPlugins({
         snapshot,
@@ -752,7 +801,7 @@ exports.main = async (event = {}) => {
       llmCall,
       harness,
       snapshot,
-      deadlineMs: now + AGENT_BUDGET_MS
+      deadlineMs: lockedNow + AGENT_BUDGET_MS
     })
 
     const report = {
@@ -763,15 +812,26 @@ exports.main = async (event = {}) => {
       issueFingerprint: createdIssueFingerprint
     }
 
-    // 合并最新持久化文档（兼容并发期间其他字段）并原子释放锁；issueHistory 用 db.command.set 整对象替换确保裁剪生效
-    const latestPrev = await readDocOrNull(db, STATE_COLLECTION, OPS_AGENT_DOC).catch(() => prevAgentDoc)
-    const mergedDoc = mergeAgentHistory(latestPrev || prevAgentDoc, report)
-    await writeStateDoc(
-      OPS_AGENT_DOC,
-      { ...mergedDoc, inFlightUntil: 0, inFlightToken: '' },
-      { replaceFields: ['issueHistory'] }
-    )
-    lockToken = ''
+    // 带 inFlightToken CAS 条件落库并原子释放锁，防止超长停顿的旧实例覆盖新持锁者的锁与 issueHistory
+    const latestPrev = await readDocOrNull(db, STATE_COLLECTION, OPS_AGENT_DOC).catch(() => basePrevDoc)
+    const mergedDoc = mergeAgentHistory(latestPrev || basePrevDoc, report)
+    const _ = db.command
+    const updatePayload = {
+      ...mergedDoc,
+      issueHistory: _ && typeof _.set === 'function' ? _.set(mergedDoc.issueHistory) : mergedDoc.issueHistory,
+      inFlightUntil: 0,
+      inFlightToken: ''
+    }
+    const saved = await db
+      .collection(STATE_COLLECTION)
+      .where({ _id: OPS_AGENT_DOC, inFlightToken: lockToken })
+      .update({ data: updatePayload })
+    if (updatedCount(saved) > 0) {
+      lockToken = ''
+    } else {
+      console.warn('[opsAgent] 锁租约已被其他实例接管，放弃覆盖 meta__ops_agent')
+      lockToken = ''
+    }
 
     await sendWebhookIfConfigured(report)
 

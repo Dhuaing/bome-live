@@ -57,8 +57,8 @@ export const StreamerProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   }, [refreshFollows]);
 
   const isFollowed = useCallback(
-    (uniqueId?: string) => !!uniqueId && followedIds.includes(uniqueId),
-    [followedIds]
+    (uniqueId?: string) => !!uniqueId && followedIdsRef.current.includes(uniqueId),
+    []
   );
 
   const followStreamer = useCallback(async (target: FollowTarget): Promise<FollowOutcome> => {

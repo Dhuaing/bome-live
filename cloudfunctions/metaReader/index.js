@@ -27,6 +27,10 @@ function presentDoc(id, data) {
   if (id === 'meta__lock') {
     return { lockUntil: data.lockUntil || 0, lockedAt: data.lockedAt || 0, releasedAt: data.releasedAt || 0 }
   }
+  if (id === 'meta__ops_agent') {
+    const { inFlightToken: _token, ...rest } = data
+    return rest
+  }
   return data
 }
 

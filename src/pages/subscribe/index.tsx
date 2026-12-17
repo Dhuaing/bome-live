@@ -1,12 +1,12 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { View, Text, Input, Image } from '@tarojs/components';
-import Taro, { useDidHide, useDidShow } from '@tarojs/taro';
+import Taro, { useDidShow } from '@tarojs/taro';
 import classnames from 'classnames';
 import type { Streamer } from '@/types/streamer';
 import { useStreamerStore } from '@/store/streamer';
 import { getStreamerStatus } from '@/services/streamer';
 import { useFollowsWithStatus } from '@/hooks/useFollowsWithStatus';
-import { parseDouyinInput, detectClipboardDouyin, type ParsedDouyinInput } from '@/utils/douyinShare';
+import { parseDouyinInput } from '@/utils/douyinShare';
 import { requestLiveNotifyPermission } from '@/services/subscribeNotify';
 import { getQuota, type QuotaInfo } from '@/services/notifyQuota';
 import { describeQuota, isLowQuota, quotaProgress } from '@/utils/quota';
@@ -27,7 +27,6 @@ const SubscribePage: React.FC = () => {
   const [notifyBusy, setNotifyBusy] = useState(false);
   const [quota, setQuota] = useState<QuotaInfo | null>(null);
   const [failedAvatars, setFailedAvatars] = useState<Record<string, boolean>>({});
-  const [clipHint, setClipHint] = useState<Exclude<ParsedDouyinInput, { kind: 'invalid' }> | null>(null);
   const { list, setStatus, loading } = useFollowsWithStatus();
 
   const livingCount = list.filter((s) => s.status === 'living').length;
@@ -40,16 +39,6 @@ const SubscribePage: React.FC = () => {
   const quotaSeq = useRef(0);
   const addingRef = useRef(false);
   const notifyBusyRef = useRef(false);
-  const clipCheckedRef = useRef(false);
-  const dismissedClipRef = useRef('');
-  const clipTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-
-  const clearClipTimer = () => {
-    if (clipTimerRef.current !== null) {
-      clearTimeout(clipTimerRef.current);
-      clipTimerRef.current = null;
-    }
-  };
 
   const markAvatarFailed = (url?: string) => {
     if (!url) return;
@@ -76,63 +65,18 @@ const SubscribePage: React.FC = () => {
     })();
     return () => {
       aliveRef.current = false;
-      clearClipTimer();
     };
     // 仅页面首次挂载时静默补攒
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   useDidShow(() => {
-    clipCheckedRef.current = false;
     if (canNotify) refreshQuota();
   });
 
-  useDidHide(() => {
-    clearClipTimer();
-  });
-
-  const checkClipboardOnce = () => {
-    if (clipCheckedRef.current) return;
-    clipCheckedRef.current = true;
-    clearClipTimer();
-    clipTimerRef.current = setTimeout(() => {
-      clipTimerRef.current = null;
-      if (!aliveRef.current) return;
-      Taro.getClipboardData({
-        success: (res) => {
-          if (!aliveRef.current) return;
-          const raw = String(res?.data || '').trim();
-          if (!raw || raw === dismissedClipRef.current) {
-            setClipHint(null);
-            return;
-          }
-          const detected = detectClipboardDouyin(raw);
-          if (detected.kind === 'invalid') {
-            setClipHint(null);
-            return;
-          }
-          if (detected.kind === 'uniqueId' && isFollowed(detected.uniqueId)) {
-            setClipHint(null);
-            return;
-          }
-          setClipHint(detected);
-        },
-        fail: () => {
-          if (aliveRef.current) setClipHint(null);
-        }
-      });
-    }, 100);
-  };
-
-  const dismissClip = (rawText: string) => {
-    dismissedClipRef.current = rawText;
-    setClipHint(null);
-  };
-
-  const handleAdd = async (overrideText?: string) => {
+  const handleAdd = async () => {
     if (addingRef.current || adding) return;
-    const raw = typeof overrideText === 'string' ? overrideText : input;
-    const parsed = parseDouyinInput(raw);
+    const parsed = parseDouyinInput(input);
     if (parsed.kind === 'invalid') {
       Taro.showToast({ title: '请输入抖音号或粘贴抖音分享链接', icon: 'none' });
       return;
@@ -163,17 +107,11 @@ const SubscribePage: React.FC = () => {
       });
       if (outcome === 'failed') return;
       if (outcome === 'already') {
-        if (aliveRef.current) {
-          dismissedClipRef.current = parsed.rawText;
-          setClipHint(null);
-        }
         Taro.showToast({ title: '已经关注过了', icon: 'none' });
         return;
       }
       setStatus(resolvedId, info);
       if (aliveRef.current) {
-        dismissedClipRef.current = parsed.rawText;
-        setClipHint(null);
         setInput('');
       }
       Taro.showToast({ title: '关注成功', icon: 'success' });
@@ -237,13 +175,11 @@ const SubscribePage: React.FC = () => {
           className={styles.addInput}
           placeholder="输入抖音号或粘贴抖音分享链接"
           value={input}
+          maxlength={1000}
           onInput={(e) => setInput(e.detail.value)}
           confirmType="done"
           onConfirm={() => handleAdd()}
-          onFocus={() => {
-            setFocused(true);
-            checkClipboardOnce();
-          }}
+          onFocus={() => setFocused(true)}
           onBlur={() => setFocused(false)}
         />
         {input ? (
@@ -265,28 +201,6 @@ const SubscribePage: React.FC = () => {
           <Text>{adding ? '解析中' : '添加'}</Text>
         </View>
       </View>
-
-      {clipHint && (
-        <View className={styles.clipPill}>
-          <View
-            className={styles.clipMain}
-            hoverClass={styles.pressed}
-            hoverStayTime={80}
-            onClick={adding ? undefined : () => handleAdd(clipHint.rawText)}
-          >
-            <Text className={styles.clipText}>剪贴板：{clipHint.label}</Text>
-            <Text className={styles.clipAction}>{adding ? '解析中…' : '一键添加'}</Text>
-          </View>
-          <View
-            className={styles.clipClose}
-            hoverClass={styles.pressed}
-            hoverStayTime={80}
-            onClick={() => dismissClip(clipHint.rawText)}
-          >
-            <Icon name="x" size={20} color="#9BA1AE" strokeWidth={2.5} />
-          </View>
-        </View>
-      )}
 
       {/* 极简一体化提醒额度条 */}
       {canNotify && (

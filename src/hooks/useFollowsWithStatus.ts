@@ -46,12 +46,22 @@ export function useFollowsWithStatus(interval = 60000): UseFollowsWithStatusResu
     refreshKey: `${uniqueIdsKey}#${refreshKey}`
   });
 
-  // 拿到带 liveStartTime 的真实状态时刷新本地缓存（副作用放在 updater 外部，兼容 React 严格模式）
+  // 拿到带 liveStartTime 的真实状态时刷新本地缓存：先与最新存储快照合并，避免首页/订阅页双挂载互相覆盖
   useEffect(() => {
-    const { next, changed } = mergeLastLiveMap(lastLiveRef.current, statuses);
+    const stored = readLastLiveMap();
+    const base: Record<string, number> = { ...stored };
+    for (const [id, ts] of Object.entries(lastLiveRef.current)) {
+      if (ts > (base[id] || 0)) base[id] = ts;
+    }
+    const { next, changed } = mergeLastLiveMap(base, statuses);
+    const localDiffers =
+      changed ||
+      Object.keys(next).some((id) => (next[id] || 0) !== (lastLiveRef.current[id] || 0));
     if (changed) {
-      lastLiveRef.current = next;
       saveLastLiveMap(next);
+    }
+    if (localDiffers) {
+      lastLiveRef.current = next;
       setLastLiveMap(next);
     }
   }, [statuses]);

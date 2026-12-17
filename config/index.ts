@@ -82,7 +82,7 @@ export default defineConfig<'webpack5'>(async (merge) => {
         if (existingCache && typeof existingCache === 'object') {
           chain.cache({
             ...existingCache,
-            version: `${appVersion}|${envId}|${process.env.SUBS_TEMPLATE_ID || ''}`,
+            version: `${appVersion}|${envId}|${gatewayHost}|${process.env.SUBS_TEMPLATE_ID || ''}`,
           });
         }
       },

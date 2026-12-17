@@ -372,7 +372,8 @@ test('runAgentLoop 规则兜底：唯一 stream-fail:* 自动消警后 severity 
     llmCall: null,
     harness,
     snapshot: {
-      health: { level: 'warn', heartbeatAgeMin: 1, failStreak: 0, lastHealOk: true, reasons: ['存在 1 条未办事故'] },
+      pacingReadable: true,
+      health: { level: 'warn', heartbeatAgeMin: 1, guardianAgeMin: 120, failStreak: 0, lastHealOk: true, reasons: ['存在 1 条未办事故'] },
       openIncidents: [{ type: 'stream-fail:123' }]
     }
   });
@@ -382,6 +383,20 @@ test('runAgentLoop 规则兜底：唯一 stream-fail:* 自动消警后 severity 
   assert.strictEqual(parseStructuredVerdict('{"severity":"ok","summary":"   "}'), null);
   assert.strictEqual(
     buildDeterministicReport({ health: { level: 'ok', reasons: [] }, openIncidents: [{ type: 'quota-earn-fail' }] }).severity,
+    'critical'
+  );
+  // guardian 停摆或 pacing 读失败时，即使唯一 stream-fail 已消警也不得降为 ok
+  assert.strictEqual(
+    buildDeterministicReport(
+      { pacingReadable: true, health: { level: 'warn', heartbeatAgeMin: 1, guardianAgeMin: 30 * 60, failStreak: 0, lastHealOk: true }, openIncidents: [{ type: 'stream-fail:123' }] },
+      [{ uniqueId: '123', ok: true }],
+      ['stream-fail:123']
+    ).severity,
+    'warn'
+  );
+  // guardian-error 与 SEVERE_INCIDENT_TYPES 一致输出 critical（防重复冷却穿透）
+  assert.strictEqual(
+    buildDeterministicReport({ health: { level: 'ok' }, openIncidents: [{ type: 'guardian-error' }] }).severity,
     'critical'
   );
 });
@@ -399,8 +414,16 @@ test('sanitizeSnapshotForPrompt & isSevereEnoughForIssue：提示词注入清洗
     isSevereEnoughForIssue({ health: { level: 'ok' }, openIncidents: [{ type: 'quota-earn-fail' }] }, { probes: [], toolCalls: [] }),
     true
   );
+  // 单个探针失败不足以触发开 Issue（防单主播改号/提示词注入），需 >=2 个不同主播均失败
   assert.strictEqual(
     isSevereEnoughForIssue({ health: { level: 'warn' }, openIncidents: [] }, { probes: [{ ok: false, uniqueId: 'x' }], toolCalls: [] }),
+    false
+  );
+  assert.strictEqual(
+    isSevereEnoughForIssue(
+      { health: { level: 'warn' }, openIncidents: [] },
+      { probes: [{ ok: false, uniqueId: 'x' }, { ok: false, uniqueId: 'y' }], toolCalls: [] }
+    ),
     true
   );
 });
@@ -440,13 +463,22 @@ test('opsAgent 云函数内部健壮性：秘钥脱敏、私网拦截、beforeTo
   assert.strictEqual(isPrivateHost('192.168.1.5'), true);
   assert.strictEqual(isPrivateHost('172.16.0.1'), true);
   assert.strictEqual(isPrivateHost('::1'), true);
+  assert.strictEqual(isPrivateHost('::ffff:7f00:1'), true);
+  assert.strictEqual(isPrivateHost('fe90::1'), true);
   assert.strictEqual(isPrivateHost('api.deepseek.com'), false);
 
-  // 2) beforeTool 代码级硬门禁
+  // 2) beforeTool 代码级硬门禁（含 probe_douyin_streamer 白名单）
   const policyHealthy = createBeforeToolPolicy({
-    snapshot: { pacingReadable: true, health: { level: 'warn', heartbeatAgeMin: 5 }, openIncidents: [{ type: 'client-error' }] },
+    snapshot: {
+      pacingReadable: true,
+      health: { level: 'warn', heartbeatAgeMin: 5 },
+      openIncidents: [{ type: 'client-error' }, { type: 'stream-fail:abc' }]
+    },
     justHealedWatch: false
   });
+  assert.strictEqual(policyHealthy({ name: 'probe_douyin_streamer', args: { uniqueId: 'nonexistent_999' } }).allow, false);
+  assert.strictEqual(policyHealthy({ name: 'probe_douyin_streamer', args: { uniqueId: '..' } }).allow, false);
+  assert.strictEqual(policyHealthy({ name: 'probe_douyin_streamer', args: { uniqueId: 'abc' } }).allow, true);
   assert.strictEqual(policyHealthy({ name: 'heal_watch_live', args: {} }).allow, false);
   assert.strictEqual(policyHealthy({ name: 'create_github_issue', args: {} }).allow, false);
   assert.strictEqual(
@@ -602,4 +634,22 @@ test('duty.js：北京时间跨零点正确、Markdown 标题注入清洗、展�
     data: { ops_agent: { latest: { at: 'bad', summary: 'x' } } }
   });
   assert.ok(!mdBadAt.includes('Invalid Date'));
+});
+
+test('metaReader：返回 meta__ops_agent 时剥离 inFlightToken', async () => {
+  const prevAdmins = process.env.ADMIN_OPENIDS;
+  delete process.env.ADMIN_OPENIDS;
+  try {
+    const mr = loadCloudFunctionWithStub('../cloudfunctions/metaReader/index.js', {
+      fakeDb: createFakeDb({
+        meta__ops_agent: { _id: 'meta__ops_agent', lastRunAt: NOW, inFlightToken: 'secret-lock-token', latest: { severity: 'ok' } }
+      })
+    });
+    const res = await mr.main({});
+    assert.strictEqual(res.code, 0);
+    assert.strictEqual(res.data.ops_agent.inFlightToken, undefined);
+    assert.strictEqual(res.data.ops_agent.latest.severity, 'ok');
+  } finally {
+    if (prevAdmins !== undefined) process.env.ADMIN_OPENIDS = prevAdmins;
+  }
 });

@@ -68,12 +68,20 @@ function hasCriticalSignal(snapshot) {
 
 /**
  * GitHub Issue 代码级严重度门禁（不仅靠提示词约束）：
- * 仅当快照本身存在严重信号、或本轮探针/补跑明确失败时才允许开 Issue。
+ * 仅当快照本身存在严重信号、补跑明确失败（非单纯超时），
+ * 或本轮有 >=2 个不同主播探针均失败（指向全站性改版而非单主播改号/封禁）时才允许开 Issue。
  */
 function isSevereEnoughForIssue(snapshot, trace) {
   if (hasCriticalSignal(snapshot)) return true;
   const t = trace || {};
-  if (Array.isArray(t.probes) && t.probes.some((p) => p && p.ok === false)) return true;
+  if (Array.isArray(t.probes)) {
+    const failedIds = new Set(
+      t.probes
+        .filter((p) => p && p.ok === false && p.uniqueId)
+        .map((p) => String(p.uniqueId))
+    );
+    if (failedIds.size >= 2) return true;
+  }
   if (Array.isArray(t.toolCalls) && t.toolCalls.some((c) => c && c.name === 'heal_watch_live' && c.ok === false)) {
     return true;
   }
@@ -474,17 +482,19 @@ function buildDeterministicReport(snapshot, probes = [], resolvedTypes = []) {
     recommendations.push('核查历史脏数据并清理无主 follows 记录');
   }
 
-  // 如果原本仅因被消警的事故导致 warn，消警后归为 ok
+  // 仅当全部底层健康指标均正常可读且未过期、且原本未办事故已全部在本轮消警时，才降回 ok
   const onlyIncidentWarn =
     health.level === 'warn' &&
+    snapshot && snapshot.pacingReadable !== false &&
     allOpen.length > 0 &&
     open.length === 0 &&
-    (health.heartbeatAgeMin === null || health.heartbeatAgeMin <= 20) &&
+    health.heartbeatAgeMin !== null && health.heartbeatAgeMin !== undefined && Number(health.heartbeatAgeMin) <= 20 &&
+    health.guardianAgeMin !== null && health.guardianAgeMin !== undefined && Number(health.guardianAgeMin) <= 26 * 60 &&
     !(Number(health.failStreak) > 0) &&
     health.lastHealOk !== false;
 
   let severity = 'ok';
-  if (health.level === 'bad' || types.includes('fail-streak') || types.includes('quota-earn-fail')) {
+  if (hasCriticalSignal({ health, openIncidents: open })) {
     severity = 'critical';
   } else if ((!onlyIncidentWarn && health.level === 'warn') || open.length > 0) {
     severity = 'warn';

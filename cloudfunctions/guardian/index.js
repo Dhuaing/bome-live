@@ -161,9 +161,9 @@ async function recordClientError(event) {
 /** 自愈动作：直接调一轮 watchLive 补位（冷启动失败/触发器失联都会被拉回） */
 async function healWatch() {
   try {
-    // 补跑 watchLive 可能跑满 60s；给 guardian 留出写快照的时间
+    // 传 singlePass:true 避免 watchLive 等待 28s 做第 2 扫导致 25s 补跑超时误报
     const r = await withTimeout(
-      cloud.callFunction({ name: 'watchLive', data: {} }),
+      cloud.callFunction({ name: 'watchLive', data: { singlePass: true } }),
       25 * 1000,
       'watchLive 补跑超时（>25s）'
     )

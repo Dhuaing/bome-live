@@ -532,51 +532,6 @@
   justify-content: center;
 }
 
-.clipPill {
-  display: flex;
-  align-items: center;
-  padding: 16rpx 16rpx 16rpx 24rpx;
-  margin-top: -10rpx;
-  margin-bottom: 24rpx;
-  border-radius: 26rpx;
-  background: $color-bg-surface-soft;
-  border: 1rpx solid $color-border;
-}
-
-.clipMain {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-}
-
-.clipText {
-  flex: 1;
-  min-width: 0;
-  font-size: 24rpx;
-  color: $color-text-secondary;
-  margin-right: 16rpx;
-  @include text-ellipsis;
-}
-
-.clipAction {
-  flex-shrink: 0;
-  font-size: 24rpx;
-  font-weight: $font-weight-semibold;
-  color: $color-text-primary;
-}
-
-.clipClose {
-  flex-shrink: 0;
-  width: 44rpx;
-  height: 44rpx;
-  margin-left: 10rpx;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
-
 .sheetQuotaBox {
   background: $color-bg-surface;
   border-radius: 34rpx;

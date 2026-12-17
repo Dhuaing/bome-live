@@ -122,7 +122,7 @@ const StreamerDetailPage: React.FC = () => {
     Taro.setClipboardData({
       data: displayRoomUrl,
       success: () => Taro.showToast({ title: '直播间链接已复制', icon: 'success' })
-    });
+    }).catch(() => {});
   };
 
   return (

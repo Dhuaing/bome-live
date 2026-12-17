@@ -37,9 +37,9 @@ function currentRoute(): string {
 
 function normalize(err: unknown): { message: string; stack: string } {
   if (typeof err === 'string') return { message: err, stack: '' };
-  const e = err as { message?: string; stack?: string } | null | undefined;
+  const e = err as { message?: string; errMsg?: string; stack?: string } | null | undefined;
   if (e && typeof e === 'object') {
-    return { message: String(e.message || ''), stack: String(e.stack || '') };
+    return { message: String(e.message || e.errMsg || ''), stack: String(e.stack || '') };
   }
   return { message: String(err == null ? '' : err), stack: '' };
 }
